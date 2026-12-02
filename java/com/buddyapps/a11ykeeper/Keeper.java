@@ -18,6 +18,7 @@ final class Keeper {
     static final String P_RUNNING = "running";
     static final String P_PAUSE_UNTIL = "pause_until";
     static final String P_LOG = "log";
+    static final String P_QUIET = "quiet_note";
     static final String PERM = android.Manifest.permission.WRITE_SECURE_SETTINGS;
     static final String ACTION_START = "com.buddyapps.a11ykeeper.START";
     static final String ACTION_STOP = "com.buddyapps.a11ykeeper.STOP";

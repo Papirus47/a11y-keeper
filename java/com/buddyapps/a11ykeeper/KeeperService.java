@@ -19,7 +19,12 @@ public class KeeperService extends Service {
 
     static final long PERIOD_MS = 6000L;
     private static final String CHANNEL = "keeper";
+    private static final String CHANNEL_QUIET = "keeper_quiet";
     private static final int NOTE_ID = 42;
+
+    private boolean quiet() {
+        return Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
+    }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
@@ -66,38 +71,48 @@ public class KeeperService extends Service {
         super.onTaskRemoved(rootIntent);
     }
 
+    private Notification buildNote(String text) {
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = new Notification.Builder(this,
+                quiet() ? CHANNEL_QUIET : CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+                .setContentTitle("A11y Keeper")
+                .setContentText(text)
+                .setOngoing(true)
+                .setShowWhen(false)
+                .setOnlyAlertOnce(true)
+                .setDefaults(0)
+                .setContentIntent(open);
+        if (quiet()) {
+            // A quiet note is also "low" so the system does not bump it up.
+            b.setPriority(Notification.PRIORITY_MIN);
+        }
+        return b.build();
+    }
+
     private void startInForeground(String text) {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm.getNotificationChannel(CHANNEL) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL, "A11y Keeper",
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "Слежение",
                     NotificationManager.IMPORTANCE_LOW);
             ch.setShowBadge(false);
             nm.createNotificationChannel(ch);
         }
-        PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-                .setContentTitle("A11y Keeper")
-                .setContentText(text)
-                .setOngoing(true)
-                .setContentIntent(open)
-                .build();
-        startForeground(NOTE_ID, n);
+        if (nm.getNotificationChannel(CHANNEL_QUIET) == null) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL_QUIET, "Слежение (тихо)",
+                    NotificationManager.IMPORTANCE_MIN);
+            ch.setShowBadge(false);
+            ch.setSound(null, null);
+            ch.enableVibration(false);
+            nm.createNotificationChannel(ch);
+        }
+        startForeground(NOTE_ID, buildNote(text));
     }
 
     private void setNote(String text) {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-                .setContentTitle("A11y Keeper")
-                .setContentText(text)
-                .setOngoing(true)
-                .setContentIntent(open)
-                .build();
-        nm.notify(NOTE_ID, n);
+        nm.notify(NOTE_ID, buildNote(text));
     }
 
     private void check() {

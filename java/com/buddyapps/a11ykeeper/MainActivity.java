@@ -15,12 +15,15 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 public class MainActivity extends Activity {
 
     private TextView status;
+    private Button noteButton;
     private TextView list;
     private TextView log;
     private LinearLayout content;
@@ -112,6 +115,8 @@ public class MainActivity extends Activity {
             toast("Запомнил и слежу");
         });
 
+        addButton("Выбрать службы для слежения…", v -> chooseServices());
+
         addButton("Пауза 10 минут (менять настройки вручную)", v -> {
             Keeper.prefs(this).edit()
                     .putLong(Keeper.P_PAUSE_UNTIL, System.currentTimeMillis() + 10 * 60 * 1000L).apply();
@@ -125,6 +130,24 @@ public class MainActivity extends Activity {
             Keeper.prefs(this).edit().putBoolean(Keeper.P_RUNNING, false).apply();
             refreshStatus();
         });
+
+        noteButton = addButton("", v -> {
+            boolean q = !Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
+            Keeper.prefs(this).edit().putBoolean(Keeper.P_QUIET, q).apply();
+            if (Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false)) {
+                startService();
+            }
+            refreshStatus();
+            toast(q ? "Уведомление убрано в тихие" : "Уведомление снова видно");
+        });
+
+        TextView noteAbout = new TextView(this);
+        noteAbout.setText("Слежение работает как foreground-служба, поэтому совсем без уведомления "
+                + "Android её не оставит. В тихом режиме уведомление не висит иконкой в строке состояния, "
+                + "не издаёт звуков и сворачивается вниз шторки одной строкой.");
+        noteAbout.setTextSize(12);
+        noteAbout.setPadding(0, dp(6), 0, 0);
+        content.addView(noteAbout);
 
         list = new TextView(this);
         list.setTextSize(12);
@@ -172,6 +195,72 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    /** Lets the user pick exactly which accessibility services are watched. */
+    private void chooseServices() {
+        android.view.accessibility.AccessibilityManager am =
+                (android.view.accessibility.AccessibilityManager) getSystemService(Context.ACCESSIBILITY_SERVICE);
+        List<android.accessibilityservice.AccessibilityServiceInfo> infos =
+                am.getInstalledAccessibilityServiceList();
+        final List<String> ids = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+        final Set<String> base = Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null));
+        final boolean[] checked = new boolean[infos.size()];
+        for (int i = 0; i < infos.size(); i++) {
+            android.accessibilityservice.AccessibilityServiceInfo info = infos.get(i);
+            String id = info.getId();
+            if (id == null || id.isEmpty()) {
+                continue;
+            }
+            String label;
+            try {
+                label = String.valueOf(info.getResolveInfo().loadLabel(getPackageManager()));
+            } catch (Throwable t) {
+                label = Keeper.shortName(id);
+            }
+            ids.add(id);
+            labels.add(label + "\n" + Keeper.shortName(id));
+            checked[ids.size() - 1] = base.contains(id);
+        }
+        if (ids.isEmpty()) {
+            toast("Служб доступности на телефоне не найдено");
+            return;
+        }
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Следить за службами")
+                .setMultiChoiceItems(labels.toArray(new CharSequence[0]), checked,
+                        (dialog, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("Сохранить", (dialog, which) -> {
+                    LinkedHashSet<String> chosen = new LinkedHashSet<>();
+                    for (int i = 0; i < ids.size(); i++) {
+                        if (checked[i]) {
+                            chosen.add(ids.get(i));
+                        }
+                    }
+                    Keeper.prefs(this).edit().putString(Keeper.P_BASE, Keeper.join(chosen)).apply();
+                    Keeper.log(this, "набор обновлён: " + chosen.size() + " служб");
+                    if (Keeper.hasPermission(this) && !chosen.isEmpty()) {
+                        LinkedHashSet<String> merged = new LinkedHashSet<>(Keeper.split(Keeper.read(this)));
+                        LinkedHashSet<String> missing = new LinkedHashSet<>(chosen);
+                        missing.removeAll(merged);
+                        merged.addAll(missing);
+                        if (!missing.isEmpty()) {
+                            String error = Keeper.write(this, Keeper.join(merged));
+                            Keeper.log(this, error == null
+                                    ? "включил сразу: " + missing.size()
+                                    : "не смог включить: " + error);
+                        }
+                    }
+                    if (Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false)) {
+                        startService();
+                    }
+                    refreshStatus();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
     private void refreshStatus() {
         boolean perm = Keeper.hasPermission(this);
         Set<String> base = Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null));
@@ -203,6 +292,13 @@ public class MainActivity extends Activity {
         }
         status.setText(sb.toString());
 
+        boolean quiet = Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
+        if (noteButton != null) {
+            noteButton.setText(quiet
+                    ? "Уведомление: скрыто (тихий режим) — нажми, чтобы показывать"
+                    : "Уведомление: показывается — нажми, чтобы скрыть");
+        }
+
         StringBuilder lst = new StringBuilder("Сейчас в списке:\n");
         if (now.isEmpty()) {
             lst.append("(пусто)\n");
@@ -216,13 +312,14 @@ public class MainActivity extends Activity {
         log.setText(text.isEmpty() ? "Событий пока нет." : text);
     }
 
-    private void addButton(String text, View.OnClickListener listener) {
+    private Button addButton(String text, View.OnClickListener listener) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
         b.setGravity(Gravity.CENTER);
         b.setOnClickListener(listener);
         content.addView(b);
+        return b;
     }
 
     private void toast(String text) {
