@@ -22,6 +22,10 @@ final class Keeper {
     static final String P_LOG = "log";
     static final String P_QUIET = "quiet_note";
     static final String P_APPS = "apps";
+    static final String P_THEME = "theme";
+    static final String P_ACCENT = "accent";
+    static final String P_ICONS = "icons";
+    static final String P_PROFILE_PREFIX = "profile_";
     static final String CH_VISIBLE = "keeper";
     static final String CH_QUIET = "keeper_quiet";
     static final String PERM = android.Manifest.permission.WRITE_SECURE_SETTINGS;
@@ -82,6 +86,45 @@ final class Keeper {
             sb.append(s);
         }
         return sb.toString();
+    }
+
+    /**
+     * Packs the user's settings into one profile string:
+     * theme | quiet(0/1) | accent | icons | baseline services.
+     * Quiet = notifications hidden. Accent/icons = the look. Baseline = the watched service set.
+     */
+    static String profilePack(String theme, boolean quiet, String accent, String icons,
+            Set<String> baseline) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(theme == null || theme.isEmpty() ? "system" : theme);
+        sb.append('|');
+        sb.append(quiet ? 1 : 0);
+        sb.append('|');
+        sb.append(accent == null || accent.isEmpty() ? "0" : accent);
+        sb.append('|');
+        sb.append(icons == null || icons.isEmpty() ? "letter" : icons);
+        sb.append('|');
+        sb.append(join(baseline));
+        return sb.toString();
+    }
+
+    /**
+     * Unpacks a profile string into [theme, quiet("0"/"1"), accent, icons, baseline]. Returns null
+     * if the payload is missing or malformed.
+     */
+    static String[] profileUnpack(String payload) {
+        if (payload == null || payload.isEmpty()) {
+            return null;
+        }
+        String[] parts = payload.split("\\|", 5);
+        if (parts.length != 5) {
+            return null;
+        }
+        return parts;
+    }
+
+    static String profileKey(int n) {
+        return P_PROFILE_PREFIX + n;
     }
 
     /** A service's short name: package/Class */

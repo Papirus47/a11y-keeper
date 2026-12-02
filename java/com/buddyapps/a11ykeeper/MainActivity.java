@@ -41,21 +41,58 @@ public class MainActivity extends Activity {
     private static final int STYLE_DANGER = 2;
     private static final int STYLE_GOOD = 3;
 
-    private TextView status;
+    private TextView statusPerm;
+    private TextView statusRun;
+    private TextView statusBase;
+    private TextView statusNow;
+    private TextView statusPause;
+    private TextView statusNote;
+    private TextView statusMissing;
+    private TextView introState;
     private TextView noteButton;
     private TextView appsButton;
     private LinearLayout appsCard;
-    private String lastAppsKey = "";
+    private String lastAppsKey;
     private TextView list;
     private TextView log;
     private LinearLayout content;
+    private String sTheme;
+    private String sAccent;
+    private String sIcons;
 
+    private boolean night;
     private int cPage;
     private int cCard;
     private int cText;
     private int cMuted;
     private int cStroke;
     private int cCodeBg;
+    private int cAccent;
+    private int cGood;
+    private int cBad;
+
+    /** Accent themes: name and the two shades (day, night). */
+    private static final String[] ACCENT_NAMES = {
+            "Синий", "Зелёный", "Фиолетовый", "Оранжевый", "Розовый", "Бирюзовый"};
+    private static final int[] ACCENT_DAY = {
+            0xFF0D84FF, 0xFF10B981, 0xFF8B5CF6, 0xFFF59E0B, 0xFFEC4899, 0xFF14B8A6};
+    private static final int[] ACCENT_NIGHT = {
+            0xFF4DA3FF, 0xFF34D399, 0xFFA78BFA, 0xFFFBBF24, 0xFFF472B6, 0xFF2DD4BF};
+
+    /** Colour schemes of the whole screen. */
+    private static final String[] THEMES = {
+            "system", "light", "dark", "amoled", "glass", "frost"};
+    private static final String[] THEME_NAMES = {
+            "Как в системе", "Светлая", "Тёмная", "Чёрная (AMOLED)",
+            "Жидкое стекло", "Замороженное стекло"};
+    // единая сетка отступов (размер в пикселях, высчитывается в applyPalette)
+    private int sGap;      // между элементами
+    private int sCardPad;  // по горизонтали внутри карточки
+    private int sCardPadV; // по вертикали внутри карточки
+    private int sSectionTop; // над заголовком секции
+    private int sBtnRadius;  // скругление кнопки
+    private int sCardRadius; // скругление карточки
+    private int sRowRadius;  // скругление строки приложения
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable refresh = new Runnable() {
         @Override
@@ -68,25 +105,94 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        sTheme = Keeper.prefs(this).getString(Keeper.P_THEME, "system");
+        sAccent = Keeper.prefs(this).getString(Keeper.P_ACCENT, "0");
+        sIcons = Keeper.prefs(this).getString(Keeper.P_ICONS, "letter");
         applyPalette();
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(cPage);
+        if (!isGlass()) {
+            scroll.setBackgroundColor(cPage);
+        }
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(16);
-        content.setPadding(pad, pad, pad, dp(24));
+        final int pad = dp(16);
+        final int padBottom = dp(24);
+        content.setPadding(pad, pad, pad, padBottom);
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top;
+            int bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars());
+                top = bars.top;
+                bottom = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            content.setPadding(pad, pad + top, pad, padBottom + bottom);
+            return insets;
+        });
         scroll.addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(scroll);
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame.setBackgroundColor(cPage);
+        decorateBackground(frame);
+        frame.addView(scroll, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(frame);
+        applyStatusBarIcons();
 
         TextView title = new TextView(this);
         title.setText("A11y Keeper");
         title.setTextSize(24);
         title.setTextColor(cText);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        title.setPadding(dp(2), dp(4), 0, dp(6));
+        title.setPadding(0, 0, 0, dp(6));
         content.addView(title);
+
+        final boolean permNow = Keeper.hasPermission(this);
+        boolean introOpen = Keeper.prefs(this).getBoolean("intro_open", !permNow);
+
+        LinearLayout introHead = new LinearLayout(this);
+        introHead.setOrientation(LinearLayout.HORIZONTAL);
+        introHead.setGravity(Gravity.CENTER_VERTICAL);
+        introHead.setPadding(sCardPad, dp(12), dp(10), dp(12));
+        introHead.setBackground(ripple(cCard, sBtnRadius, cStroke,
+                night ? 0x22FFFFFF : 0x11000000));
+        LinearLayout.LayoutParams ihlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ihlp.topMargin = sGap;
+        introHead.setLayoutParams(ihlp);
+
+        LinearLayout headCol = new LinearLayout(this);
+        headCol.setOrientation(LinearLayout.VERTICAL);
+        headCol.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView headTitle = new TextView(this);
+        headTitle.setText("Настройка и советы");
+        headTitle.setTextSize(15);
+        headTitle.setTextColor(cText);
+        headTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        introState = new TextView(this);
+        introState.setText(permNow ? "разрешение уже есть" : "нужно разрешение");
+        introState.setTextSize(12);
+        introState.setTextColor(permNow ? cGood : cBad);
+        introState.setPadding(0, dp(2), 0, 0);
+        headCol.addView(headTitle);
+        headCol.addView(introState);
+        introHead.addView(headCol);
+
+        final TextView chev = new TextView(this);
+        chev.setText(introOpen ? "▾" : "▸");
+        chev.setTextSize(18);
+        chev.setTextColor(cMuted);
+        chev.setPadding(dp(10), 0, dp(4), 0);
+        introHead.addView(chev);
+
+        final LinearLayout introBody = new LinearLayout(this);
+        introBody.setOrientation(LinearLayout.VERTICAL);
 
         TextView about = new TextView(this);
         about.setText("HyperOS выкидывает приложение из списка служб специальных возможностей "
@@ -95,8 +201,8 @@ public class MainActivity extends Activity {
                 + "Нужно одно разрешение. Проще всего выдать его командой в приложении ADB на телефоне:");
         about.setTextSize(14);
         about.setTextColor(cMuted);
-        about.setPadding(dp(2), 0, dp(2), dp(8));
-        content.addView(about);
+        about.setPadding(0, dp(10), 0, dp(10));
+        introBody.addView(about);
 
         final String cmd = "pm grant " + getPackageName() + " " + Keeper.PERM;
         TextView cmdView = new TextView(this);
@@ -106,21 +212,70 @@ public class MainActivity extends Activity {
         cmdView.setTextSize(12);
         cmdView.setTextColor(cText);
         cmdView.setBackground(rounded(cCodeBg, dp(12), cStroke));
-        cmdView.setPadding(dp(12), dp(12), dp(12), dp(12));
-        content.addView(cmdView);
-
-        addButton("Скопировать команду", STYLE_NORMAL, v -> {
+        cmdView.setPadding(dp(12), dp(12), dp(52), dp(12));
+        android.widget.FrameLayout codeWrap = new android.widget.FrameLayout(this);
+        codeWrap.addView(cmdView, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        android.widget.ImageView copy = new android.widget.ImageView(this);
+        copy.setImageResource(R.drawable.ic_copy);
+        copy.setColorFilter(cText);
+        copy.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        copy.setPadding(dp(9), dp(9), dp(9), dp(9));
+        copy.setContentDescription("Скопировать команду");
+        copy.setBackground(ripple(night ? 0x1FFFFFFF : 0x14000000, dp(10), 0,
+                night ? 0x33FFFFFF : 0x220D84FF));
+        copy.setClickable(true);
+        copy.setFocusable(true);
+        copy.setOnClickListener(v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             cm.setPrimaryClip(ClipData.newPlainText("command", cmd));
             toast("Скопировано");
         });
+        android.widget.FrameLayout.LayoutParams copyLp =
+                new android.widget.FrameLayout.LayoutParams(dp(38), dp(38),
+                        Gravity.END | Gravity.BOTTOM);
+        copyLp.setMargins(0, 0, dp(6), dp(6));
+        codeWrap.addView(copy, copyLp);
+        LinearLayout.LayoutParams cwlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cwlp.topMargin = sGap;
+        introBody.addView(codeWrap, cwlp);
+
+        TextView dkmaHint = new TextView(this);
+        dkmaHint.setText("HyperOS (MIUI) душит фон сильнее обычного Android: помогает закрепление "
+                + "в недавних, автозапуск, «Без ограничений» в батарее и отключение оптимизаций MIUI. "
+                + "На dontkillmyapp.com собраны шаги для Xiaomi и видно, насколько производитель "
+                + "мешает фоновой работе.");
+        dkmaHint.setTextSize(12);
+        dkmaHint.setTextColor(cMuted);
+        dkmaHint.setPadding(0, dp(12), 0, dp(6));
+        introBody.addView(dkmaHint);
+        addButtonTo(introBody, "Открыть dontkillmyapp.com", STYLE_NORMAL,
+                v -> openUrl("https://dontkillmyapp.com/"));
+
+        introBody.setVisibility(introOpen ? View.VISIBLE : View.GONE);
+        introHead.setOnClickListener(v -> {
+            boolean open = introBody.getVisibility() != View.VISIBLE;
+            introBody.setVisibility(open ? View.VISIBLE : View.GONE);
+            chev.setText(open ? "▾" : "▸");
+            Keeper.prefs(this).edit().putBoolean("intro_open", open).apply();
+        });
+        content.addView(introHead);
+        content.addView(introBody);
 
         LinearLayout statusCard = card();
-        status = new TextView(this);
-        status.setTextSize(14);
-        status.setTextColor(cText);
-        status.setLineSpacing(dp(2), 1f);
-        statusCard.addView(status);
+        statusPerm = kv(statusCard, "Разрешение");
+        statusRun = kv(statusCard, "Слежение");
+        statusBase = kv(statusCard, "В наборе");
+        statusNow = kv(statusCard, "Включено");
+        statusPause = kv(statusCard, "Пауза");
+        statusNote = kv(statusCard, "Уведомления");
+        statusMissing = new TextView(this);
+        statusMissing.setTextSize(13);
+        statusMissing.setTextColor(cBad);
+        statusMissing.setPadding(0, dp(6), 0, 0);
+        statusMissing.setVisibility(View.GONE);
+        statusCard.addView(statusMissing);
         content.addView(statusCard);
 
         addSection("Слежение");
@@ -176,9 +331,10 @@ public class MainActivity extends Activity {
                 + "чужому приложению не даёт, поэтому откроется нужный системный экран.");
         appsHint.setTextSize(12);
         appsHint.setTextColor(cMuted);
-        appsHint.setPadding(dp(4), dp(4), dp(4), 0);
+        appsHint.setPadding(0, sGap, 0, dp(6));
         content.addView(appsHint);
-        appsCard = card();
+        appsCard = new LinearLayout(this);
+        appsCard.setOrientation(LinearLayout.VERTICAL);
         content.addView(appsCard);
 
         addSection("Уведомление");
@@ -205,8 +361,26 @@ public class MainActivity extends Activity {
                 + "настройках уведомления (кнопка выше) — служба продолжит работать.");
         noteAbout.setTextSize(12);
         noteAbout.setTextColor(cMuted);
-        noteAbout.setPadding(dp(4), dp(4), dp(4), 0);
+        noteAbout.setPadding(0, sGap, 0, 0);
         content.addView(noteAbout);
+
+        addSection("Оформление");
+        addButton("Тема оформления", STYLE_NORMAL, v -> chooseTheme());
+        addButton("Цвет оформления", STYLE_NORMAL, v -> chooseAccent());
+        addButton("Значки у приложений", STYLE_NORMAL, v -> chooseIcons());
+
+        addSection("Профили");
+        TextView profHint = new TextView(this);
+        profHint.setText("Профиль сохраняет тему, цвет, значки, режим уведомлений и набор слежения "
+                + "за службами. Нажмите профиль — сохранить текущие настройки или применить сохранённые.");
+        profHint.setTextSize(12);
+        profHint.setTextColor(cMuted);
+        profHint.setPadding(0, 0, 0, dp(6));
+        content.addView(profHint);
+        for (int i = 1; i <= 3; i++) {
+            final int n = i;
+            addButton("Профиль " + n, STYLE_NORMAL, v -> openProfile(n));
+        }
 
         addSection("Сейчас и журнал");
 
@@ -248,6 +422,26 @@ public class MainActivity extends Activity {
     protected void onPause() {
         ui.removeCallbacks(refresh);
         super.onPause();
+    }
+
+    /** Draws the screen under the status bar, so its icons must follow the current theme. */
+    private void applyStatusBarIcons() {
+        try {
+            getWindow().setStatusBarColor(0x00000000);
+        } catch (Throwable ignored) {
+        }
+        boolean light = !night;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                c.setSystemBarsAppearance(
+                        light ? android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS : 0,
+                        android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    light ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0);
+        }
     }
 
     private void startService() {
@@ -570,7 +764,7 @@ public class MainActivity extends Activity {
                 }
             }
             Keeper.prefs(this).edit().putString(Keeper.P_APPS, Keeper.join(picked)).apply();
-            lastAppsKey = "";
+            lastAppsKey = null;
             dialog.dismiss();
             refreshStatus();
         });
@@ -592,6 +786,153 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
+    /** Lets the user pick the colour scheme: system, light, dark, AMOLED or a glass finish. */
+    private void chooseTheme() {
+        int checked = 0;
+        for (int i = 0; i < THEMES.length; i++) {
+            if (THEMES[i].equals(sTheme)) {
+                checked = i;
+            }
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Тема оформления")
+                .setSingleChoiceItems(THEME_NAMES, checked, (d, which) -> {
+                    String pick = THEMES[which];
+                    Keeper.prefs(this).edit().putString(Keeper.P_THEME, pick).apply();
+                    sTheme = pick;
+                    Keeper.log(this, "оформление: тема " + THEME_NAMES[which].toLowerCase(java.util.Locale.ROOT));
+                    d.dismiss();
+                    recreate();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    /** Picks the accent colour used by the main button and the app badges. */
+    private void chooseAccent() {
+        int checked = 0;
+        try {
+            checked = Integer.parseInt(sAccent);
+        } catch (Throwable ignored) {
+        }
+        if (checked < 0 || checked >= ACCENT_NAMES.length) {
+            checked = 0;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Цвет оформления")
+                .setSingleChoiceItems(ACCENT_NAMES, checked, (d, which) -> {
+                    Keeper.prefs(this).edit().putString(Keeper.P_ACCENT, String.valueOf(which)).apply();
+                    sAccent = String.valueOf(which);
+                    Keeper.log(this, "оформление: цвет " + ACCENT_NAMES[which].toLowerCase(java.util.Locale.ROOT));
+                    d.dismiss();
+                    recreate();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    /** Picks how each chosen app is marked in its row: a letter, a dot, or nothing. */
+    private void chooseIcons() {
+        final String[] values = {"letter", "dot", "none"};
+        final String[] items = {"Буква приложения", "Цветная точка", "Без значков"};
+        int checked = 0;
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equals(sIcons)) {
+                checked = i;
+            }
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Значки у приложений")
+                .setSingleChoiceItems(items, checked, (d, which) -> {
+                    Keeper.prefs(this).edit().putString(Keeper.P_ICONS, values[which]).apply();
+                    sIcons = values[which];
+                    d.dismiss();
+                    recreate();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    /** Opens one profile slot: saves the current settings into an empty slot, or loads a saved one. */
+    private void openProfile(int n) {
+        String payload = Keeper.prefs(this).getString(Keeper.profileKey(n), null);
+        String[] parts = Keeper.profileUnpack(payload);
+        if (parts == null) {
+            // Empty slot: save the current settings here.
+            String theme = sTheme == null || sTheme.isEmpty() ? "system" : sTheme;
+            String accent = sAccent == null || sAccent.isEmpty() ? "0" : sAccent;
+            String icons = sIcons == null || sIcons.isEmpty() ? "letter" : sIcons;
+            boolean quiet = Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
+            Set<String> baseline = Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null));
+            Keeper.prefs(this).edit()
+                    .putString(Keeper.profileKey(n),
+                            Keeper.profilePack(theme, quiet, accent, icons, baseline))
+                    .apply();
+            Keeper.log(this, "профиль " + n + ": настройки сохранены");
+            toast("Профиль " + n + " — настройки сохранены");
+            return;
+        }
+        // Filled slot: ask before overwriting the current settings.
+        final String theme = parts[0];
+        final String accent = parts[2];
+        final String icons = parts[3];
+        final boolean quiet = "1".equals(parts[1]);
+        final Set<String> baseline = Keeper.split(parts[4]);
+        String msg = "Применить профиль " + n + "?\n"
+                + "Тема: " + themeName(theme) + "\n"
+                + "Цвет: " + accentName(accent) + "\n"
+                + "Уведомления: " + (quiet ? "скрыты" : "показываются") + "\n"
+                + "Служб в наборе: " + baseline.size();
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Профиль " + n)
+                .setMessage(msg)
+                .setPositiveButton("Применить", (d, which) -> {
+                    sTheme = theme;
+                    sAccent = accent;
+                    sIcons = icons;
+                    Keeper.prefs(this).edit()
+                            .putString(Keeper.P_THEME, theme)
+                            .putString(Keeper.P_ACCENT, accent)
+                            .putString(Keeper.P_ICONS, icons)
+                            .putBoolean(Keeper.P_QUIET, quiet)
+                            .putString(Keeper.P_BASE, Keeper.join(baseline))
+                            .apply();
+                    Keeper.log(this, "профиль " + n + ": настройки применены");
+                    recreate();
+                    toast("Профиль " + n + " применён");
+                })
+                .setNeutralButton("Перезаписать", (d, which) -> {
+                    Keeper.prefs(this).edit()
+                            .putString(Keeper.profileKey(n), Keeper.profilePack(sTheme,
+                                    Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false),
+                                    sAccent, sIcons,
+                                    Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null))))
+                            .apply();
+                    Keeper.log(this, "профиль " + n + ": перезаписан");
+                    toast("Профиль " + n + " обновлён");
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private String themeName(String theme) {
+        for (int i = 0; i < THEMES.length; i++) {
+            if (THEMES[i].equals(theme)) {
+                return THEME_NAMES[i].toLowerCase(java.util.Locale.ROOT);
+            }
+        }
+        return THEME_NAMES[0].toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private String accentName(String accent) {
+        int i = 0;
+        try {
+            i = Integer.parseInt(accent);
+        } catch (Throwable ignored) {
+        }
+        return i >= 0 && i < ACCENT_NAMES.length ? ACCENT_NAMES[i] : ACCENT_NAMES[0];
+    }
+
     /** Rebuilds the chosen-apps card, only when the selection actually changed. */
     private void rebuildApps() {
         if (appsCard == null) {
@@ -604,21 +945,32 @@ public class MainActivity extends Activity {
                     ? "Выбрать приложения для настроек…"
                     : "Выбрать приложения для настроек… (" + pkgs.size() + ")");
         }
-        if (key.equals(lastAppsKey)) {
+        PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        // The signature carries the battery state too, so the rows refresh when it changes.
+        StringBuilder sig = new StringBuilder(key);
+        for (String pkg : pkgs) {
+            boolean unlimited = false;
+            try {
+                unlimited = power != null && power.isIgnoringBatteryOptimizations(pkg);
+            } catch (Throwable ignored) {
+            }
+            sig.append(unlimited ? "|1" : "|0");
+        }
+        if (sig.toString().equals(lastAppsKey)) {
             return;
         }
-        lastAppsKey = key;
+        lastAppsKey = sig.toString();
         appsCard.removeAllViews();
         if (pkgs.isEmpty()) {
             TextView empty = new TextView(this);
             empty.setText("Пока ничего не выбрано.");
             empty.setTextSize(13);
             empty.setTextColor(cMuted);
-            empty.setPadding(dp(4), dp(4), dp(4), dp(4));
+            empty.setPadding(0, sGap, 0, sGap);
             appsCard.addView(empty);
             return;
         }
-        PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        int index = 0;
         for (final String pkg : pkgs) {
             String label;
             boolean unlimited = false;
@@ -632,22 +984,86 @@ public class MainActivity extends Activity {
                 unlimited = power != null && power.isIgnoringBatteryOptimizations(pkg);
             } catch (Throwable ignored) {
             }
-            TextView row = new TextView(this);
-            row.setText(label + "\n" + (unlimited ? "фон: без ограничений" : "фон: ограничен"));
-            row.setTextSize(14);
-            row.setTextColor(cText);
-            row.setLineSpacing(dp(2), 1f);
-            row.setPadding(dp(12), dp(10), dp(12), dp(10));
-            row.setBackground(rounded(cCodeBg, dp(12), cStroke));
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(sCardPad, sCardPadV, dp(10), sCardPadV);
+            row.setBackground(ripple(cCard, sRowRadius, cStroke,
+                    night ? 0x22FFFFFF : 0x11000000));
+
+            if ("letter".equals(sIcons)) {
+                TextView badge = new TextView(this);
+                badge.setText(initial(label));
+                badge.setTextSize(15);
+                badge.setTextColor(0xFFFFFFFF);
+                badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                badge.setGravity(Gravity.CENTER);
+                badge.setBackground(circle(cAccent));
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(36), dp(36));
+                blp.rightMargin = dp(12);
+                row.addView(badge, blp);
+            } else if ("dot".equals(sIcons)) {
+                View dot = new View(this);
+                dot.setBackground(circle(cAccent));
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
+                dlp.rightMargin = dp(14);
+                row.addView(dot, dlp);
+            }
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView name = new TextView(this);
+            name.setText(label);
+            name.setTextSize(15);
+            name.setTextColor(cText);
+            name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            TextView sub = new TextView(this);
+            sub.setText(unlimited ? "фон: без ограничений" : "фон: ограничен");
+            sub.setTextSize(12);
+            sub.setTextColor(unlimited ? cGood : cBad);
+            sub.setPadding(0, dp(2), 0, 0);
+            col.addView(name);
+            col.addView(sub);
+            row.addView(col);
+
+            TextView chevron = new TextView(this);
+            chevron.setText("›");
+            chevron.setTextSize(22);
+            chevron.setTextColor(cMuted);
+            chevron.setGravity(Gravity.CENTER);
+            chevron.setPadding(dp(8), 0, 0, 0);
+            row.addView(chevron);
+
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(8);
+            lp.topMargin = index == 0 ? 0 : sGap;
             row.setLayoutParams(lp);
             row.setClickable(true);
+            row.setFocusable(true);
             final String shown = label;
             row.setOnClickListener(v -> openAppActions(pkg, shown));
             appsCard.addView(row);
+            index++;
         }
+    }
+
+    /** First letter of an app name, for the round badge in the apps card. */
+    private String initial(String label) {
+        String s = label == null ? "" : label.trim();
+        if (s.isEmpty()) {
+            return "?";
+        }
+        return s.substring(0, 1).toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private GradientDrawable circle(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(color);
+        return d;
     }
 
     /** One app: the handful of system screens that decide whether it survives in the background. */
@@ -663,7 +1079,8 @@ public class MainActivity extends Activity {
                         : "Разрешить работу в фоне (запрос системы)",
                 "Автозапуск в HyperOS…",
                 "Настройки приложения (батарея, уведомления)…",
-                "Как закрепить в недавних"
+                "Как закрепить в недавних",
+                "Советы для HyperOS (dontkillmyapp)…"
         };
         new android.app.AlertDialog.Builder(this)
                 .setTitle(label)
@@ -674,8 +1091,10 @@ public class MainActivity extends Activity {
                         openAutoStart(pkg);
                     } else if (which == 2) {
                         openAppDetails(pkg);
-                    } else {
+                    } else if (which == 3) {
                         toast("Открой недавние, нажми и удерживай карточку приложения и выбери замок");
+                    } else {
+                        openUrl("https://dontkillmyapp.com/xiaomi");
                     }
                 })
                 .show();
@@ -711,6 +1130,15 @@ public class MainActivity extends Activity {
                     Uri.parse("package:" + pkg)));
         } catch (Throwable t) {
             toast("Не получилось открыть настройки");
+        }
+    }
+
+    /** Opens a web page in whatever browser the phone has. */
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable t) {
+            toast("Не получилось открыть ссылку");
         }
     }
 
@@ -767,24 +1195,6 @@ public class MainActivity extends Activity {
         long leftS = Math.max(0, (pauseUntil - System.currentTimeMillis()) / 1000);
         boolean running = Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false);
 
-        StringBuilder sb = new StringBuilder();
-        sb.append("Разрешение: ").append(perm ? "есть" : "НЕТ").append('\n');
-        sb.append("Слежение: ").append(running ? "включено" : "выключено").append('\n');
-        if (leftS > 0) {
-            sb.append("Пауза ещё ").append(leftS / 60).append(" мин ").append(leftS % 60).append(" с\n");
-        }
-        sb.append("В наборе: ").append(base.size()).append(", сейчас включено: ").append(now.size());
-        if (!missing.isEmpty()) {
-            sb.append("\nНе хватает: ");
-            boolean first = true;
-            for (String m : missing) {
-                if (!first) {
-                    sb.append(", ");
-                }
-                first = false;
-                sb.append(Keeper.shortName(m));
-            }
-        }
         boolean quiet = Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
         android.app.NotificationManager nm =
                 (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -792,9 +1202,37 @@ public class MainActivity extends Activity {
                 nm.getNotificationChannel(quiet ? Keeper.CH_QUIET : Keeper.CH_VISIBLE);
         boolean muted = !nm.areNotificationsEnabled()
                 || (ch != null && ch.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE);
-        sb.append("\nУведомления приложения: ")
-                .append(muted ? "выключены в системе (уведомления не будет)" : "показываются");
-        status.setText(sb.toString());
+
+        if (statusPerm != null) {
+            value(statusPerm, perm ? "есть" : "нет", perm ? cGood : cBad);
+            if (introState != null) {
+                introState.setText(perm ? "разрешение уже есть" : "нужно разрешение");
+                introState.setTextColor(perm ? cGood : cBad);
+            }
+            value(statusRun, running ? "включено" : "выключено", running ? cGood : cMuted);
+            value(statusBase, String.valueOf(base.size()), cText);
+            value(statusNow, String.valueOf(now.size()), cText);
+            value(statusPause, leftS > 0 ? (leftS / 60) + " мин " + (leftS % 60) + " с" : "нет",
+                    leftS > 0 ? cAccent : cMuted);
+            value(statusNote, muted ? "выключены в системе" : "показываются", muted ? cBad : cText);
+        }
+        if (statusMissing != null) {
+            if (missing.isEmpty()) {
+                statusMissing.setVisibility(View.GONE);
+            } else {
+                StringBuilder sb = new StringBuilder("Не хватает: ");
+                boolean first = true;
+                for (String m : missing) {
+                    if (!first) {
+                        sb.append(", ");
+                    }
+                    first = false;
+                    sb.append(Keeper.shortName(m));
+                }
+                statusMissing.setText(sb.toString());
+                statusMissing.setVisibility(View.VISIBLE);
+            }
+        }
         if (noteButton != null) {
             noteButton.setText(quiet
                     ? "Уведомление: скрыто (тихий режим) — нажми, чтобы показывать"
@@ -802,31 +1240,96 @@ public class MainActivity extends Activity {
             styleButton(noteButton, quiet ? STYLE_GOOD : STYLE_NORMAL);
         }
 
-        StringBuilder lst = new StringBuilder("Сейчас в списке:\n");
+        StringBuilder lst = new StringBuilder();
         if (now.isEmpty()) {
-            lst.append("(пусто)\n");
+            lst.append("(пусто)");
         }
         for (String n : now) {
             lst.append("· ").append(Keeper.shortName(n)).append('\n');
         }
-        list.setText(lst.toString());
+        list.setText(lst.toString().trim());
 
         String text = Keeper.logText(this);
         log.setText(text.isEmpty() ? "Событий пока нет." : text);
         rebuildApps();
     }
 
+    /** One "label — value" line of the status card; returns the value view. */
+    private TextView kv(LinearLayout parent, String label) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(3), 0, dp(3));
+        TextView l = new TextView(this);
+        l.setText(label);
+        l.setTextSize(13);
+        l.setTextColor(cMuted);
+        l.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.42f));
+        TextView v = new TextView(this);
+        v.setTextSize(14);
+        v.setTextColor(cText);
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.58f));
+        row.addView(l);
+        row.addView(v);
+        parent.addView(row);
+        return v;
+    }
+
+    private void value(TextView v, String text, int color) {
+        v.setText(text);
+        v.setTextColor(color);
+        v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    }
+
     private void applyPalette() {
-        boolean night = (getResources().getConfiguration().uiMode
-                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-        if (night) {
+        String t = sTheme == null ? "system" : sTheme;
+        if ("dark".equals(t) || "amoled".equals(t) || "glass".equals(t)) {
+            night = true;
+        } else if ("light".equals(t) || "frost".equals(t)) {
+            night = false;
+        } else {
+            night = (getResources().getConfiguration().uiMode
+                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                    == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        }
+        if ("amoled".equals(t)) {
+            cPage = 0xFF000000;
+            cCard = 0xFF0B0B0D;
+            cText = 0xFFF5F5F5;
+            cMuted = 0xFF9CA3AF;
+            cStroke = 0xFF232327;
+            cCodeBg = 0xFF111113;
+            cGood = 0xFF6EE7B7;
+            cBad = 0xFFFF8A80;
+        } else if ("glass".equals(t)) {
+            cPage = 0xFF0B1020;
+            cCard = 0x59FFFFFF;
+            cText = 0xFFFFFFFF;
+            cMuted = 0xD9FFFFFF;
+            cStroke = 0x80FFFFFF;
+            cCodeBg = 0x33FFFFFF;
+            cGood = 0xFF6EE7B7;
+            cBad = 0xFFFF8A80;
+        } else if ("frost".equals(t)) {
+            cPage = 0xFFEAF0F8;
+            cCard = 0xD9FFFFFF;
+            cText = 0xFF0B1220;
+            cMuted = 0xFF475569;
+            cStroke = 0xFFFFFFFF;
+            cCodeBg = 0xA6FFFFFF;
+            cGood = 0xFF047857;
+            cBad = 0xFFDC2626;
+        } else if (night) {
             cPage = 0xFF0F1115;
             cCard = 0xFF1C1F26;
             cText = 0xFFF3F4F6;
             cMuted = 0xFFB0B6C0;
             cStroke = 0xFF343844;
             cCodeBg = 0xFF262A33;
+            cGood = 0xFF6EE7B7;
+            cBad = 0xFFFF8A80;
         } else {
             cPage = 0xFFF3F4F6;
             cCard = 0xFFFFFFFF;
@@ -834,7 +1337,79 @@ public class MainActivity extends Activity {
             cMuted = 0xFF4B5563;
             cStroke = 0xFFE5E7EB;
             cCodeBg = 0xFFF7F8FA;
+            cGood = 0xFF047857;
+            cBad = 0xFFDC2626;
         }
+        int accent = 0;
+        try {
+            accent = Integer.parseInt(sAccent == null ? "0" : sAccent);
+        } catch (Throwable ignored) {
+        }
+        if (accent < 0 || accent >= ACCENT_NAMES.length) {
+            accent = 0;
+        }
+        cAccent = night ? ACCENT_NIGHT[accent] : ACCENT_DAY[accent];
+        sGap = dp(8);
+        sCardPad = dp(16);
+        sCardPadV = dp(12);
+        sSectionTop = dp(16);
+        sBtnRadius = dp(14);
+        sCardRadius = isGlass() ? dp(20) : dp(16);
+        sRowRadius = isGlass() ? dp(16) : dp(12);
+    }
+
+    private boolean isGlass() {
+        return "glass".equals(sTheme) || "frost".equals(sTheme);
+    }
+
+    /**
+     * Paints the soft gradient and the big blurred glows behind the content for the glass themes.
+     * Every view here is decorative and never takes touches.
+     */
+    private void decorateBackground(android.widget.FrameLayout frame) {
+        if (!isGlass()) {
+            return;
+        }
+        boolean dark = "glass".equals(sTheme);
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable(
+                        dark ? android.graphics.drawable.GradientDrawable.Orientation.TL_BR
+                                : android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                        dark ? new int[]{0xFF0B1020, 0xFF1A1240, 0xFF08222B}
+                                : new int[]{0xFFEAF2FF, 0xFFF1E9FF, 0xFFE4F6F3});
+        frame.setBackground(bg);
+        glow(frame, dp(300), dp(210), -dp(70), -dp(60),
+                dark ? 0x66A78BFA : 0x88A5B4FC);
+        glow(frame, dp(260), dp(180), -dp(60), dp(200),
+                dark ? 0x554DA3FF : 0x77FFFFFF);
+        glow(frame, dp(320), dp(250), dp(120), -dp(90),
+                dark ? 0x446EE7B7 : 0x66C4B5FD);
+    }
+
+    /** One soft round light, blurred on Android 12+ where the blur effect exists. */
+    private void glow(android.widget.FrameLayout parent, int w, int h, int x, int y, int color) {
+        View v = new View(this);
+        android.graphics.drawable.GradientDrawable d =
+                new android.graphics.drawable.GradientDrawable();
+        d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        d.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+        d.setGradientRadius(Math.max(w, h) / 2f);
+        d.setColors(new int[]{color, color & 0x00FFFFFF});
+        v.setBackground(d);
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                v.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
+                        dp(70), dp(70), android.graphics.Shader.TileMode.CLAMP));
+            } catch (Throwable ignored) {
+            }
+        }
+        v.setClickable(false);
+        v.setFocusable(false);
+        android.widget.FrameLayout.LayoutParams lp =
+                new android.widget.FrameLayout.LayoutParams(w, h);
+        lp.leftMargin = x;
+        lp.topMargin = y;
+        parent.addView(v, lp);
     }
 
     private void addSection(String title) {
@@ -843,23 +1418,28 @@ public class MainActivity extends Activity {
         t.setTextSize(13);
         t.setTextColor(cMuted);
         t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        t.setPadding(dp(4), dp(14), dp(4), dp(2));
+        t.setPadding(0, sSectionTop, 0, dp(4));
         content.addView(t);
     }
 
     private LinearLayout card() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
-        card.setBackground(rounded(cCard, dp(16), 0));
+        card.setPadding(sCardPad, sCardPadV, sCardPad, sCardPadV);
+        card.setBackground(rounded(cCard, sCardRadius, 0));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(8);
+        lp.topMargin = sGap;
         card.setLayoutParams(lp);
         return card;
     }
 
     private TextView addButton(String text, int style, View.OnClickListener listener) {
+        return addButtonTo(content, text, style, listener);
+    }
+
+    private TextView addButtonTo(LinearLayout parent, String text, int style,
+            View.OnClickListener listener) {
         TextView b = new TextView(this);
         b.setText(text);
         b.setTextSize(15);
@@ -880,22 +1460,19 @@ public class MainActivity extends Activity {
         styleButton(b, style);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(8);
+        lp.topMargin = sGap;
         b.setLayoutParams(lp);
-        content.addView(b);
+        parent.addView(b);
         return b;
     }
 
     private void styleButton(TextView b, int style) {
-        boolean night = (getResources().getConfiguration().uiMode
-                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         int bg;
         int fg;
         int stroke = 0;
         int ripple;
         if (style == STYLE_PRIMARY) {
-            bg = 0xFF0D84FF;
+            bg = cAccent;
             fg = 0xFFFFFFFF;
             ripple = 0x33FFFFFF;
         } else if (style == STYLE_DANGER) {
@@ -914,10 +1491,15 @@ public class MainActivity extends Activity {
             stroke = cStroke;
             ripple = night ? 0x22FFFFFF : 0x220D84FF;
         }
-        GradientDrawable shape = rounded(bg, dp(14), stroke);
-        GradientDrawable mask = rounded(0xFFFFFFFF, dp(14), 0);
-        b.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), shape, mask));
+        b.setBackground(ripple(bg, sBtnRadius, stroke, ripple));
         b.setTextColor(fg);
+    }
+
+    /** A rounded surface with a touch ripple, used by buttons and app rows. */
+    private RippleDrawable ripple(int bg, int radius, int stroke, int rippleColor) {
+        GradientDrawable shape = rounded(bg, radius, stroke);
+        GradientDrawable mask = rounded(cPage, radius, 0);
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), shape, mask);
     }
 
     private GradientDrawable rounded(int color, int radius, int stroke) {
