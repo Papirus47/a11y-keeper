@@ -56,6 +56,8 @@ public class KeeperService extends Service {
             return START_NOT_STICKY;
         }
         if (!startInForeground("следит за службами")) {
+            // The system refused the foreground start: the watch is not actually running.
+            Keeper.prefs(this).edit().putBoolean(Keeper.P_RUNNING, false).apply();
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -95,6 +97,9 @@ public class KeeperService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacks(tick);
+        // Whatever stopped the service (the user, a refused foreground start or a system kill),
+        // the app must not keep claiming that the watch is on.
+        Keeper.prefs(this).edit().putBoolean(Keeper.P_RUNNING, false).apply();
         super.onDestroy();
     }
 

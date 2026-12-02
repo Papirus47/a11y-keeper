@@ -26,6 +26,7 @@ final class Keeper {
     static final String P_ACCENT = "accent";
     static final String P_ICONS = "icons";
     static final String P_PROFILE_PREFIX = "profile_";
+    static final String P_ACTIVE_PROFILE = "active_profile";
     static final String CH_VISIBLE = "keeper";
     static final String CH_QUIET = "keeper_quiet";
     static final String PERM = android.Manifest.permission.WRITE_SECURE_SETTINGS;
@@ -129,12 +130,17 @@ final class Keeper {
 
     /** A service's short name: package/Class */
     static String shortName(String component) {
-        String s = component;
-        int slash = s.indexOf('/');
-        if (slash > 0) {
-            s = s.substring(0, slash) + "/" + s.substring(s.lastIndexOf('.', slash) + 1);
+        if (component == null) {
+            return "";
         }
-        return s;
+        int slash = component.indexOf('/');
+        if (slash <= 0) {
+            return component;
+        }
+        String pkg = component.substring(0, slash);
+        String cls = component.substring(slash + 1);
+        int dot = cls.lastIndexOf('.');
+        return pkg + "/" + (dot >= 0 ? cls.substring(dot + 1) : cls);
     }
 
     static void log(Context c, String line) {

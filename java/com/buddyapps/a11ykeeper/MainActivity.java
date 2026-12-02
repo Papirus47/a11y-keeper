@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
     private static final int STYLE_NORMAL = 1;
     private static final int STYLE_DANGER = 2;
     private static final int STYLE_GOOD = 3;
+    private static final int STYLE_SELECTED = 4;
 
     private TextView statusPerm;
     private TextView statusRun;
@@ -53,7 +54,12 @@ public class MainActivity extends Activity {
     private TextView appsButton;
     private LinearLayout appsCard;
     private String lastAppsKey;
-    private TextView list;
+    /** Cached "runs without battery limits" per package; recomputed at most every few seconds. */
+    private final java.util.HashMap<String, Boolean> battCache = new java.util.HashMap<>();
+    private long battCacheAt;
+    private LinearLayout nowList;
+    private String lastNowKey;
+    private final TextView[] profileButtons = new TextView[4];
     private TextView log;
     private LinearLayout content;
     private String sTheme;
@@ -68,6 +74,8 @@ public class MainActivity extends Activity {
     private int cStroke;
     private int cCodeBg;
     private int cAccent;
+    /** Text colour that stays readable on top of cAccent (white or near-black). */
+    private int cAccentFg;
     private int cGood;
     private int cBad;
 
@@ -119,6 +127,8 @@ public class MainActivity extends Activity {
         final int pad = dp(16);
         final int padBottom = dp(24);
         content.setPadding(pad, pad, pad, padBottom);
+        // Inset the scroll viewport itself, not the content: otherwise the top inset scrolls away
+        // and text slides under the status bar.
         scroll.setOnApplyWindowInsetsListener((v, insets) -> {
             int top;
             int bottom;
@@ -131,7 +141,7 @@ public class MainActivity extends Activity {
                 top = insets.getSystemWindowInsetTop();
                 bottom = insets.getSystemWindowInsetBottom();
             }
-            content.setPadding(pad, pad + top, pad, padBottom + bottom);
+            scroll.setPadding(0, top, 0, bottom);
             return insets;
         });
         scroll.addView(content, new ViewGroup.LayoutParams(
@@ -212,7 +222,7 @@ public class MainActivity extends Activity {
         cmdView.setTextSize(12);
         cmdView.setTextColor(cText);
         cmdView.setBackground(rounded(cCodeBg, dp(12), cStroke));
-        cmdView.setPadding(dp(12), dp(12), dp(52), dp(12));
+        cmdView.setPadding(dp(12), dp(12), dp(60), dp(12));
         android.widget.FrameLayout codeWrap = new android.widget.FrameLayout(this);
         codeWrap.addView(cmdView, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -301,6 +311,7 @@ public class MainActivity extends Activity {
                     .putString(Keeper.P_BASE, Keeper.join(Keeper.split(now)))
                     .putLong(Keeper.P_PAUSE_UNTIL, 0L)
                     .apply();
+            saveActiveProfile();
             Keeper.log(this, "запомнил " + Keeper.split(now).size() + " служб");
             startService();
             refreshStatus();
@@ -343,6 +354,7 @@ public class MainActivity extends Activity {
             boolean q = !Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
             // commit(), not apply(): the choice must survive a service restart or a kill right after.
             boolean saved = Keeper.prefs(this).edit().putBoolean(Keeper.P_QUIET, q).commit();
+            saveActiveProfile();
             Keeper.log(this, q ? "уведомление: тихий режим" : "уведомление: обычный режим");
             if (Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false)) {
                 startService();
@@ -371,25 +383,29 @@ public class MainActivity extends Activity {
 
         addSection("Профили");
         TextView profHint = new TextView(this);
-        profHint.setText("Профиль сохраняет тему, цвет, значки, режим уведомлений и набор слежения "
-                + "за службами. Нажмите профиль — сохранить текущие настройки или применить сохранённые.");
+        profHint.setText("Нажмите профиль — он выберется и запомнит текущие настройки. Дальше всё, что "
+                + "меняете (тема, цвет, значки, уведомления, набор служб), сохраняется в нём само. "
+                + "Другой профиль — другие настройки. Долгое нажатие — перезаписать или очистить.");
         profHint.setTextSize(12);
         profHint.setTextColor(cMuted);
         profHint.setPadding(0, 0, 0, dp(6));
         content.addView(profHint);
         for (int i = 1; i <= 3; i++) {
             final int n = i;
-            addButton("Профиль " + n, STYLE_NORMAL, v -> openProfile(n));
+            TextView b = addButton("Профиль " + n, STYLE_NORMAL, v -> openProfile(n));
+            b.setOnLongClickListener(v -> {
+                profileMenu(n);
+                return true;
+            });
+            profileButtons[i] = b;
         }
 
         addSection("Сейчас и журнал");
 
         LinearLayout infoCard = card();
-        list = new TextView(this);
-        list.setTextSize(12);
-        list.setTextColor(cText);
-        list.setTypeface(Typeface.MONOSPACE);
-        infoCard.addView(list);
+        nowList = new LinearLayout(this);
+        nowList.setOrientation(LinearLayout.VERTICAL);
+        infoCard.addView(nowList);
 
         log = new TextView(this);
         log.setTextSize(12);
@@ -399,7 +415,10 @@ public class MainActivity extends Activity {
         infoCard.addView(log);
         content.addView(infoCard);
 
-        if (Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false)) {
+        // A recreation (theme, accent, profile) must not poke the service; only a fresh launch
+        // after the app was killed needs it back.
+        if (savedInstanceState == null
+                && Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false)) {
             startService();
         }
 
@@ -445,7 +464,9 @@ public class MainActivity extends Activity {
     }
 
     private void startService() {
-        Keeper.startWatch(this);
+        if (!Keeper.startWatch(this)) {
+            toast("Не удалось запустить слежение — проверь разрешение");
+        }
     }
 
 
@@ -572,6 +593,7 @@ public class MainActivity extends Activity {
                         }
                     }
                     Keeper.prefs(this).edit().putString(Keeper.P_BASE, Keeper.join(chosen)).apply();
+                    saveActiveProfile();
                     Keeper.log(this, "набор обновлён: " + chosen.size() + " служб");
                     if (Keeper.hasPermission(this) && !chosen.isEmpty()) {
                         LinkedHashSet<String> merged = new LinkedHashSet<>(Keeper.split(Keeper.read(this)));
@@ -764,7 +786,6 @@ public class MainActivity extends Activity {
                 }
             }
             Keeper.prefs(this).edit().putString(Keeper.P_APPS, Keeper.join(picked)).apply();
-            lastAppsKey = null;
             dialog.dismiss();
             refreshStatus();
         });
@@ -800,6 +821,7 @@ public class MainActivity extends Activity {
                     String pick = THEMES[which];
                     Keeper.prefs(this).edit().putString(Keeper.P_THEME, pick).apply();
                     sTheme = pick;
+                    saveActiveProfile();
                     Keeper.log(this, "оформление: тема " + THEME_NAMES[which].toLowerCase(java.util.Locale.ROOT));
                     d.dismiss();
                     recreate();
@@ -823,6 +845,7 @@ public class MainActivity extends Activity {
                 .setSingleChoiceItems(ACCENT_NAMES, checked, (d, which) -> {
                     Keeper.prefs(this).edit().putString(Keeper.P_ACCENT, String.valueOf(which)).apply();
                     sAccent = String.valueOf(which);
+                    saveActiveProfile();
                     Keeper.log(this, "оформление: цвет " + ACCENT_NAMES[which].toLowerCase(java.util.Locale.ROOT));
                     d.dismiss();
                     recreate();
@@ -846,6 +869,7 @@ public class MainActivity extends Activity {
                 .setSingleChoiceItems(items, checked, (d, which) -> {
                     Keeper.prefs(this).edit().putString(Keeper.P_ICONS, values[which]).apply();
                     sIcons = values[which];
+                    saveActiveProfile();
                     d.dismiss();
                     recreate();
                 })
@@ -853,66 +877,125 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** Opens one profile slot: saves the current settings into an empty slot, or loads a saved one. */
+    /**
+     * Tapping a profile selects it: an empty slot adopts the current settings, a filled one applies
+     * its settings. Every later change is written back into the selected profile automatically.
+     * A long press opens the slot menu (overwrite or clear).
+     */
     private void openProfile(int n) {
-        String payload = Keeper.prefs(this).getString(Keeper.profileKey(n), null);
-        String[] parts = Keeper.profileUnpack(payload);
-        if (parts == null) {
-            // Empty slot: save the current settings here.
-            String theme = sTheme == null || sTheme.isEmpty() ? "system" : sTheme;
-            String accent = sAccent == null || sAccent.isEmpty() ? "0" : sAccent;
-            String icons = sIcons == null || sIcons.isEmpty() ? "letter" : sIcons;
-            boolean quiet = Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
-            Set<String> baseline = Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null));
-            Keeper.prefs(this).edit()
-                    .putString(Keeper.profileKey(n),
-                            Keeper.profilePack(theme, quiet, accent, icons, baseline))
-                    .apply();
-            Keeper.log(this, "профиль " + n + ": настройки сохранены");
-            toast("Профиль " + n + " — настройки сохранены");
+        int active = Keeper.prefs(this).getInt(Keeper.P_ACTIVE_PROFILE, 0);
+        if (active == n) {
+            toast("Профиль " + n + " уже выбран");
             return;
         }
-        // Filled slot: ask before overwriting the current settings.
+        String payload = Keeper.prefs(this).getString(Keeper.profileKey(n), null);
+        String[] parts = Keeper.profileUnpack(payload);
+        if (payload != null && !payload.isEmpty() && parts == null) {
+            // A damaged/old-format slot: never overwrite it silently, ask first.
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Профиль " + n)
+                    .setMessage("Сохранённые настройки профиля повреждены (старый формат). "
+                            + "Применить их нельзя. Записать сюда текущие настройки?")
+                    .setPositiveButton("Перезаписать", (d, which) -> {
+                        Keeper.prefs(this).edit()
+                                .putString(Keeper.profileKey(n), currentProfile())
+                                .putInt(Keeper.P_ACTIVE_PROFILE, n)
+                                .apply();
+                        Keeper.log(this, "профиль " + n + ": повреждён и перезаписан");
+                        refreshStatus();
+                        toast("Профиль " + n + " выбран");
+                    })
+                    .setNegativeButton("Отмена", null)
+                    .show();
+            return;
+        }
+        if (parts == null) {
+            // Empty slot: adopt the current settings and select it.
+            Keeper.prefs(this).edit()
+                    .putString(Keeper.profileKey(n), currentProfile())
+                    .putInt(Keeper.P_ACTIVE_PROFILE, n)
+                    .apply();
+            Keeper.log(this, "профиль " + n + ": выбран (сохранены текущие настройки)");
+            refreshStatus();
+            toast("Профиль " + n + " выбран");
+            return;
+        }
+        // Filled slot: apply it right away, then keep saving changes into it.
         final String theme = parts[0];
         final String accent = parts[2];
         final String icons = parts[3];
         final boolean quiet = "1".equals(parts[1]);
         final Set<String> baseline = Keeper.split(parts[4]);
-        String msg = "Применить профиль " + n + "?\n"
-                + "Тема: " + themeName(theme) + "\n"
-                + "Цвет: " + accentName(accent) + "\n"
-                + "Уведомления: " + (quiet ? "скрыты" : "показываются") + "\n"
-                + "Служб в наборе: " + baseline.size();
+        sTheme = theme;
+        sAccent = accent;
+        sIcons = icons;
+        Keeper.prefs(this).edit()
+                .putString(Keeper.P_THEME, theme)
+                .putString(Keeper.P_ACCENT, accent)
+                .putString(Keeper.P_ICONS, icons)
+                .putBoolean(Keeper.P_QUIET, quiet)
+                .putString(Keeper.P_BASE, Keeper.join(baseline))
+                .putInt(Keeper.P_ACTIVE_PROFILE, n)
+                .apply();
+        Keeper.log(this, "профиль " + n + ": выбран");
+        // A different notification mode needs the running note rebuilt.
+        if (Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false)) {
+            startService();
+        }
+        toast("Профиль " + n + " выбран");
+        recreate();
+    }
+
+    /** Keeps the selected profile in sync: any change of appearance or set is saved into it. */
+    private void saveActiveProfile() {
+        int n = Keeper.prefs(this).getInt(Keeper.P_ACTIVE_PROFILE, 0);
+        if (n < 1 || n > 3) {
+            return;
+        }
+        Keeper.prefs(this).edit()
+                .putString(Keeper.profileKey(n), currentProfile())
+                .apply();
+    }
+
+    /** Long press on a profile: overwrite it with the current settings, or clear the slot. */
+    private void profileMenu(final int n) {
+        final String[] items = {"Перезаписать текущими настройками", "Очистить профиль"};
         new android.app.AlertDialog.Builder(this)
                 .setTitle("Профиль " + n)
-                .setMessage(msg)
-                .setPositiveButton("Применить", (d, which) -> {
-                    sTheme = theme;
-                    sAccent = accent;
-                    sIcons = icons;
-                    Keeper.prefs(this).edit()
-                            .putString(Keeper.P_THEME, theme)
-                            .putString(Keeper.P_ACCENT, accent)
-                            .putString(Keeper.P_ICONS, icons)
-                            .putBoolean(Keeper.P_QUIET, quiet)
-                            .putString(Keeper.P_BASE, Keeper.join(baseline))
-                            .apply();
-                    Keeper.log(this, "профиль " + n + ": настройки применены");
-                    recreate();
-                    toast("Профиль " + n + " применён");
-                })
-                .setNeutralButton("Перезаписать", (d, which) -> {
-                    Keeper.prefs(this).edit()
-                            .putString(Keeper.profileKey(n), Keeper.profilePack(sTheme,
-                                    Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false),
-                                    sAccent, sIcons,
-                                    Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null))))
-                            .apply();
-                    Keeper.log(this, "профиль " + n + ": перезаписан");
-                    toast("Профиль " + n + " обновлён");
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        Keeper.prefs(this).edit()
+                                .putString(Keeper.profileKey(n), currentProfile())
+                                .putInt(Keeper.P_ACTIVE_PROFILE, n)
+                                .apply();
+                        Keeper.log(this, "профиль " + n + ": перезаписан текущими настройками");
+                        refreshStatus();
+                        toast("Профиль " + n + " обновлён");
+                    } else {
+                        int active = Keeper.prefs(this).getInt(Keeper.P_ACTIVE_PROFILE, 0);
+                        android.content.SharedPreferences.Editor e = Keeper.prefs(this).edit()
+                                .remove(Keeper.profileKey(n));
+                        if (active == n) {
+                            e.remove(Keeper.P_ACTIVE_PROFILE);
+                        }
+                        e.apply();
+                        Keeper.log(this, "профиль " + n + ": очищен");
+                        refreshStatus();
+                        toast("Профиль " + n + " очищен");
+                    }
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
+    }
+
+    /** Packs the settings as they are now, for a profile slot. */
+    private String currentProfile() {
+        String theme = sTheme == null || sTheme.isEmpty() ? "system" : sTheme;
+        String accent = sAccent == null || sAccent.isEmpty() ? "0" : sAccent;
+        String icons = sIcons == null || sIcons.isEmpty() ? "letter" : sIcons;
+        boolean quiet = Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
+        Set<String> baseline = Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null));
+        return Keeper.profilePack(theme, quiet, accent, icons, baseline);
     }
 
     private String themeName(String theme) {
@@ -933,6 +1016,26 @@ public class MainActivity extends Activity {
         return i >= 0 && i < ACCENT_NAMES.length ? ACCENT_NAMES[i] : ACCENT_NAMES[0];
     }
 
+    /** Cached battery-optimisation state: querying every package on every 2 s tick was wasteful. */
+    private boolean battCached(PowerManager power, String pkg) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - battCacheAt > 10000L) {
+            battCache.clear();
+            battCacheAt = now;
+        }
+        Boolean cached = battCache.get(pkg);
+        if (cached == null) {
+            boolean unlimited = false;
+            try {
+                unlimited = power != null && power.isIgnoringBatteryOptimizations(pkg);
+            } catch (Throwable ignored) {
+            }
+            cached = unlimited;
+            battCache.put(pkg, cached);
+        }
+        return cached;
+    }
+
     /** Rebuilds the chosen-apps card, only when the selection actually changed. */
     private void rebuildApps() {
         if (appsCard == null) {
@@ -949,12 +1052,7 @@ public class MainActivity extends Activity {
         // The signature carries the battery state too, so the rows refresh when it changes.
         StringBuilder sig = new StringBuilder(key);
         for (String pkg : pkgs) {
-            boolean unlimited = false;
-            try {
-                unlimited = power != null && power.isIgnoringBatteryOptimizations(pkg);
-            } catch (Throwable ignored) {
-            }
-            sig.append(unlimited ? "|1" : "|0");
+            sig.append(battCached(power, pkg) ? "|1" : "|0");
         }
         if (sig.toString().equals(lastAppsKey)) {
             return;
@@ -973,17 +1071,14 @@ public class MainActivity extends Activity {
         int index = 0;
         for (final String pkg : pkgs) {
             String label;
-            boolean unlimited = false;
+            boolean unlimited;
             try {
                 label = String.valueOf(getPackageManager().getApplicationInfo(pkg, 0)
                         .loadLabel(getPackageManager()));
             } catch (Throwable t) {
                 label = pkg;
             }
-            try {
-                unlimited = power != null && power.isIgnoringBatteryOptimizations(pkg);
-            } catch (Throwable ignored) {
-            }
+            unlimited = battCached(power, pkg);
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -996,7 +1091,7 @@ public class MainActivity extends Activity {
                 TextView badge = new TextView(this);
                 badge.setText(initial(label));
                 badge.setTextSize(15);
-                badge.setTextColor(0xFFFFFFFF);
+                badge.setTextColor(cAccentFg);
                 badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                 badge.setGravity(Gravity.CENTER);
                 badge.setBackground(circle(cAccent));
@@ -1031,10 +1126,10 @@ public class MainActivity extends Activity {
 
             TextView chevron = new TextView(this);
             chevron.setText("›");
-            chevron.setTextSize(22);
+            chevron.setTextSize(18);
             chevron.setTextColor(cMuted);
             chevron.setGravity(Gravity.CENTER);
-            chevron.setPadding(dp(8), 0, 0, 0);
+            chevron.setPadding(dp(6), 0, 0, 0);
             row.addView(chevron);
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -1079,8 +1174,7 @@ public class MainActivity extends Activity {
                         : "Разрешить работу в фоне (запрос системы)",
                 "Автозапуск в HyperOS…",
                 "Настройки приложения (батарея, уведомления)…",
-                "Как закрепить в недавних",
-                "Советы для HyperOS (dontkillmyapp)…"
+                "Как закрепить в недавних"
         };
         new android.app.AlertDialog.Builder(this)
                 .setTitle(label)
@@ -1091,10 +1185,8 @@ public class MainActivity extends Activity {
                         openAutoStart(pkg);
                     } else if (which == 2) {
                         openAppDetails(pkg);
-                    } else if (which == 3) {
-                        toast("Открой недавние, нажми и удерживай карточку приложения и выбери замок");
                     } else {
-                        openUrl("https://dontkillmyapp.com/xiaomi");
+                        toast("Открой недавние, нажми и удерживай карточку приложения и выбери замок");
                     }
                 })
                 .show();
@@ -1169,6 +1261,17 @@ public class MainActivity extends Activity {
         return new ComponentName(cn.getPackageName(), cls).flattenToString();
     }
 
+    private static LinkedHashSet<String> canonicalAll(Set<String> ids) {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        for (String id : ids) {
+            String c = canonicalId(id);
+            if (c != null && !c.isEmpty()) {
+                out.add(c);
+            }
+        }
+        return out;
+    }
+
     /** A colour from the current dialog/app theme, with a fallback for odd OEM themes. */
     private int attrColor(int attr, int fallback) {
         TypedValue tv = new TypedValue();
@@ -1184,10 +1287,69 @@ public class MainActivity extends Activity {
         return fallback;
     }
 
+    /** One service in the "currently on" list: short name here, full component on tap. */
+    private TextView serviceRow(String comp) {
+        TextView row = new TextView(this);
+        row.setText("· " + serviceLabel(comp));
+        row.setTextSize(12);
+        row.setTextColor(cText);
+        row.setPadding(0, dp(4), 0, dp(4));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setContentDescription("Показать полное имя службы");
+        row.setOnClickListener(v -> showService(comp));
+        return row;
+    }
+
+    /** App name and the service's class, short enough for one line: "Mika · MikaAccessibilityService". */
+    private String serviceLabel(String comp) {
+        String pkg = comp == null ? "" : comp;
+        String cls = "";
+        int slash = pkg.indexOf('/');
+        if (slash > 0) {
+            cls = pkg.substring(slash + 1);
+            pkg = pkg.substring(0, slash);
+        }
+        int dot = cls.lastIndexOf('.');
+        if (dot >= 0) {
+            cls = cls.substring(dot + 1);
+        }
+        String app;
+        try {
+            app = String.valueOf(getPackageManager().getApplicationInfo(pkg, 0)
+                    .loadLabel(getPackageManager()));
+        } catch (Throwable t) {
+            app = pkg;
+        }
+        return cls.isEmpty() ? app : app + " · " + cls;
+    }
+
+    private void showService(String comp) {
+        final String full = comp == null ? "" : comp;
+        TextView msg = new TextView(this);
+        msg.setText(full);
+        msg.setTextIsSelectable(true);
+        msg.setTypeface(Typeface.MONOSPACE);
+        msg.setTextSize(13);
+        msg.setTextColor(cText);
+        msg.setPadding(dp(20), dp(8), dp(20), dp(8));
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Служба")
+                .setView(msg)
+                .setPositiveButton("Скопировать", (d, which) -> {
+                    ClipboardManager cm =
+                            (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(ClipData.newPlainText("service", full));
+                    toast("Скопировано");
+                })
+                .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
     private void refreshStatus() {
         boolean perm = Keeper.hasPermission(this);
-        Set<String> base = Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null));
-        Set<String> now = Keeper.split(Keeper.read(this));
+        Set<String> base = canonicalAll(Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null)));
+        Set<String> now = canonicalAll(Keeper.split(Keeper.read(this)));
         LinkedHashSet<String> missing = new LinkedHashSet<>(base);
         missing.removeAll(now);
 
@@ -1227,7 +1389,7 @@ public class MainActivity extends Activity {
                         sb.append(", ");
                     }
                     first = false;
-                    sb.append(Keeper.shortName(m));
+                    sb.append(serviceLabel(m));
                 }
                 statusMissing.setText(sb.toString());
                 statusMissing.setVisibility(View.VISIBLE);
@@ -1240,18 +1402,54 @@ public class MainActivity extends Activity {
             styleButton(noteButton, quiet ? STYLE_GOOD : STYLE_NORMAL);
         }
 
-        StringBuilder lst = new StringBuilder();
-        if (now.isEmpty()) {
-            lst.append("(пусто)");
+        int activeProfile = Keeper.prefs(this).getInt(Keeper.P_ACTIVE_PROFILE, 0);
+        for (int i = 1; i <= 3; i++) {
+            TextView b = profileButtons[i];
+            if (b == null) {
+                continue;
+            }
+            String label = i == activeProfile ? "Профиль " + i + " · выбран" : "Профиль " + i;
+            if (!label.contentEquals(b.getText())) {
+                b.setText(label);
+                styleButton(b, i == activeProfile ? STYLE_SELECTED : STYLE_NORMAL);
+            }
         }
-        for (String n : now) {
-            lst.append("· ").append(Keeper.shortName(n)).append('\n');
+        if (nowList != null) {
+            String nowKey = android.text.TextUtils.join("\n", now);
+            if (!nowKey.equals(lastNowKey)) {
+                lastNowKey = nowKey;
+                nowList.removeAllViews();
+                if (now.isEmpty()) {
+                    TextView empty = new TextView(this);
+                    empty.setText("(пусто)");
+                    empty.setTextSize(12);
+                    empty.setTextColor(cMuted);
+                    nowList.addView(empty);
+                }
+                for (String comp : now) {
+                    nowList.addView(serviceRow(comp));
+                }
+            }
         }
-        list.setText(lst.toString().trim());
 
         String text = Keeper.logText(this);
         log.setText(text.isEmpty() ? "Событий пока нет." : text);
         rebuildApps();
+    }
+
+    /** Picks black or white text for a filled accent control, whichever is easier to read. */
+    private static int onAccent(int color) {
+        double r = ((color >> 16) & 0xFF) / 255.0;
+        double g = ((color >> 8) & 0xFF) / 255.0;
+        double b = (color & 0xFF) / 255.0;
+        r = r <= 0.03928 ? r / 12.92 : Math.pow((r + 0.055) / 1.055, 2.4);
+        g = g <= 0.03928 ? g / 12.92 : Math.pow((g + 0.055) / 1.055, 2.4);
+        b = b <= 0.03928 ? b / 12.92 : Math.pow((b + 0.055) / 1.055, 2.4);
+        double lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        double withWhite = 1.05 / (lum + 0.05);
+        double withBlack = (lum + 0.05) / 0.05;
+        // Keep the familiar white text unless it really fails and dark text does better.
+        return (withWhite < 3.0 && withBlack > withWhite) ? 0xFF0B1020 : 0xFFFFFFFF;
     }
 
     /** One "label — value" line of the status card; returns the value view. */
@@ -1265,12 +1463,14 @@ public class MainActivity extends Activity {
         l.setTextSize(13);
         l.setTextColor(cMuted);
         l.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.42f));
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.38f));
         TextView v = new TextView(this);
         v.setTextSize(14);
         v.setTextColor(cText);
+        v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        v.setMaxLines(2);
         v.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.58f));
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.62f));
         row.addView(l);
         row.addView(v);
         parent.addView(row);
@@ -1349,6 +1549,7 @@ public class MainActivity extends Activity {
             accent = 0;
         }
         cAccent = night ? ACCENT_NIGHT[accent] : ACCENT_DAY[accent];
+        cAccentFg = onAccent(cAccent);
         sGap = dp(8);
         sCardPad = dp(16);
         sCardPadV = dp(12);
@@ -1473,8 +1674,8 @@ public class MainActivity extends Activity {
         int ripple;
         if (style == STYLE_PRIMARY) {
             bg = cAccent;
-            fg = 0xFFFFFFFF;
-            ripple = 0x33FFFFFF;
+            fg = cAccentFg;
+            ripple = cAccentFg == 0xFFFFFFFF ? 0x33FFFFFF : 0x33000000;
         } else if (style == STYLE_DANGER) {
             bg = night ? 0xFF3A1D22 : 0xFFFFF1F2;
             fg = night ? 0xFFFF8A80 : 0xFFDC2626;
@@ -1485,6 +1686,11 @@ public class MainActivity extends Activity {
             fg = night ? 0xFF6EE7B7 : 0xFF047857;
             stroke = night ? 0x666EE7B7 : 0x33047857;
             ripple = 0x22047857;
+        } else if (style == STYLE_SELECTED) {
+            bg = (cAccent & 0x00FFFFFF) | 0x22000000;
+            fg = cAccent;
+            stroke = (cAccent & 0x00FFFFFF) | 0x55000000;
+            ripple = (cAccent & 0x00FFFFFF) | 0x33000000;
         } else {
             bg = night ? 0xFF262A33 : 0xFFFFFFFF;
             fg = cText;
