@@ -12,8 +12,11 @@ import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -40,6 +43,9 @@ public class MainActivity extends Activity {
 
     private TextView status;
     private TextView noteButton;
+    private TextView appsButton;
+    private LinearLayout appsCard;
+    private String lastAppsKey = "";
     private TextView list;
     private TextView log;
     private LinearLayout content;
@@ -161,6 +167,19 @@ public class MainActivity extends Activity {
             Keeper.prefs(this).edit().putBoolean(Keeper.P_RUNNING, false).apply();
             refreshStatus();
         });
+
+        addSection("Приложения");
+        appsButton = addButton("Выбрать приложения для настроек…", STYLE_NORMAL, v -> chooseApps());
+        TextView appsHint = new TextView(this);
+        appsHint.setText("Нажми на выбранное приложение — откроются его настройки: "
+                + "работа в фоне, автозапуск HyperOS, батарея. Выставить их самой HyperOS "
+                + "чужому приложению не даёт, поэтому откроется нужный системный экран.");
+        appsHint.setTextSize(12);
+        appsHint.setTextColor(cMuted);
+        appsHint.setPadding(dp(4), dp(4), dp(4), 0);
+        content.addView(appsHint);
+        appsCard = card();
+        content.addView(appsCard);
 
         addSection("Уведомление");
 
@@ -397,6 +416,203 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
+    /** Picks the ordinary apps this screen should offer shortcuts for (VPN, music, chat…). */
+    private void chooseApps() {
+        final PackageManager pm = getPackageManager();
+        final Map<String, String> found = new HashMap<>();
+        try {
+            Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            for (ResolveInfo ri : pm.queryIntentActivities(launcher, 0)) {
+                if (ri == null || ri.activityInfo == null || ri.activityInfo.packageName == null) {
+                    continue;
+                }
+                String pkg = ri.activityInfo.packageName;
+                if (pkg.equals(getPackageName()) || found.containsKey(pkg)) {
+                    continue;
+                }
+                String label;
+                try {
+                    label = String.valueOf(ri.activityInfo.loadLabel(pm));
+                } catch (Throwable t) {
+                    label = pkg;
+                }
+                found.put(pkg, label);
+            }
+        } catch (Throwable t) {
+            Keeper.log(this, "список приложений: " + t.getMessage());
+        }
+        if (found.isEmpty()) {
+            toast("Приложений не найдено");
+            return;
+        }
+
+        final List<String> pkgs = new ArrayList<>(found.keySet());
+        pkgs.sort((a, b) -> found.get(a).compareToIgnoreCase(found.get(b)));
+        final String[] labels = new String[pkgs.size()];
+        final boolean[] checked = new boolean[pkgs.size()];
+        final Set<String> chosen = Keeper.split(Keeper.prefs(this).getString(Keeper.P_APPS, null));
+        for (int i = 0; i < pkgs.size(); i++) {
+            labels[i] = found.get(pkgs.get(i));
+            checked[i] = chosen.contains(pkgs.get(i));
+        }
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
+        head.setPadding(dp(24), dp(18), dp(24), dp(2));
+        TextView headTitle = new TextView(this);
+        headTitle.setText("Приложения");
+        headTitle.setTextSize(20);
+        headTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        headTitle.setTextColor(attrColor(android.R.attr.textColorPrimary, cText));
+        TextView headHint = new TextView(this);
+        headHint.setText("Отметь приложения, которым нужен фон (VPN, музыка, мессенджеры)");
+        headHint.setTextSize(12);
+        headHint.setTextColor(attrColor(android.R.attr.textColorSecondary, cMuted));
+        headHint.setPadding(0, dp(4), 0, 0);
+        head.addView(headTitle);
+        head.addView(headHint);
+
+        new android.app.AlertDialog.Builder(this)
+                .setCustomTitle(head)
+                .setMultiChoiceItems(labels, checked,
+                        (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("Сохранить", (d, which) -> {
+                    LinkedHashSet<String> picked = new LinkedHashSet<>();
+                    for (int i = 0; i < pkgs.size(); i++) {
+                        if (checked[i]) {
+                            picked.add(pkgs.get(i));
+                        }
+                    }
+                    Keeper.prefs(this).edit().putString(Keeper.P_APPS, Keeper.join(picked)).apply();
+                    lastAppsKey = "";
+                    refreshStatus();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    /** Rebuilds the chosen-apps card, only when the selection actually changed. */
+    private void rebuildApps() {
+        if (appsCard == null) {
+            return;
+        }
+        String key = Keeper.prefs(this).getString(Keeper.P_APPS, "");
+        Set<String> pkgs = Keeper.split(key);
+        if (appsButton != null) {
+            appsButton.setText(pkgs.isEmpty()
+                    ? "Выбрать приложения для настроек…"
+                    : "Выбрать приложения для настроек… (" + pkgs.size() + ")");
+        }
+        if (key.equals(lastAppsKey)) {
+            return;
+        }
+        lastAppsKey = key;
+        appsCard.removeAllViews();
+        if (pkgs.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("Пока ничего не выбрано.");
+            empty.setTextSize(13);
+            empty.setTextColor(cMuted);
+            empty.setPadding(dp(4), dp(4), dp(4), dp(4));
+            appsCard.addView(empty);
+            return;
+        }
+        PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        for (final String pkg : pkgs) {
+            String label;
+            boolean unlimited = false;
+            try {
+                label = String.valueOf(getPackageManager().getApplicationInfo(pkg, 0)
+                        .loadLabel(getPackageManager()));
+            } catch (Throwable t) {
+                label = pkg;
+            }
+            try {
+                unlimited = power != null && power.isIgnoringBatteryOptimizations(pkg);
+            } catch (Throwable ignored) {
+            }
+            TextView row = new TextView(this);
+            row.setText(label + "\n" + (unlimited ? "фон: без ограничений" : "фон: ограничен"));
+            row.setTextSize(14);
+            row.setTextColor(cText);
+            row.setLineSpacing(dp(2), 1f);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            row.setBackground(rounded(cCodeBg, dp(12), cStroke));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(8);
+            row.setLayoutParams(lp);
+            row.setClickable(true);
+            final String shown = label;
+            row.setOnClickListener(v -> openAppActions(pkg, shown));
+            appsCard.addView(row);
+        }
+    }
+
+    /** One app: the handful of system screens that decide whether it survives in the background. */
+    private void openAppActions(final String pkg, String label) {
+        PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        boolean unlimited = false;
+        try {
+            unlimited = power != null && power.isIgnoringBatteryOptimizations(pkg);
+        } catch (Throwable ignored) {
+        }
+        final String[] items = {
+                unlimited ? "Работа в фоне: уже без ограничений"
+                        : "Разрешить работу в фоне (запрос системы)",
+                "Автозапуск в HyperOS…",
+                "Настройки приложения (батарея, уведомления)…",
+                "Как закрепить в недавних"
+        };
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(label)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        askBattery(pkg);
+                    } else if (which == 1) {
+                        openAutoStart(pkg);
+                    } else if (which == 2) {
+                        openAppDetails(pkg);
+                    } else {
+                        toast("Открой недавние, нажми и удерживай карточку приложения и выбери замок");
+                    }
+                })
+                .show();
+    }
+
+    /** Android's own "allow this app to run in the background?" confirmation. */
+    private void askBattery(String pkg) {
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + pkg)));
+        } catch (Throwable t) {
+            toast("Система не дала запрос — открой настройки приложения");
+            openAppDetails(pkg);
+        }
+    }
+
+    /** HyperOS autostart list (Security app). The toggle itself is still the user's tap. */
+    private void openAutoStart(String pkg) {
+        Intent i = new Intent("miui.intent.action.OP_AUTO_START");
+        i.addCategory(Intent.CATEGORY_DEFAULT);
+        i.putExtra("package_name", pkg);
+        try {
+            startActivity(i);
+        } catch (Throwable t) {
+            toast("Не нашёл экран автозапуска");
+            openAppDetails(pkg);
+        }
+    }
+
+    private void openAppDetails(String pkg) {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + pkg)));
+        } catch (Throwable t) {
+            toast("Не получилось открыть настройки");
+        }
+    }
+
     /** Last part of a component's class: MLAccessibilityService for …world.MLAccessibilityService. */
     private static String classLeaf(String component) {
         int slash = component.indexOf('/');
@@ -496,6 +712,7 @@ public class MainActivity extends Activity {
 
         String text = Keeper.logText(this);
         log.setText(text.isEmpty() ? "Событий пока нет." : text);
+        rebuildApps();
     }
 
     private void applyPalette() {

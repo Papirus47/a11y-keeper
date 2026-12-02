@@ -21,6 +21,7 @@ final class Keeper {
     static final String P_PAUSE_UNTIL = "pause_until";
     static final String P_LOG = "log";
     static final String P_QUIET = "quiet_note";
+    static final String P_APPS = "apps";
     static final String CH_VISIBLE = "keeper";
     static final String CH_QUIET = "keeper_quiet";
     static final String PERM = android.Manifest.permission.WRITE_SECURE_SETTINGS;
