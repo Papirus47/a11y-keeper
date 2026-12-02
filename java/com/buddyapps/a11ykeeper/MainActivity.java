@@ -17,6 +17,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.text.Spannable;
+import android.text.SpannableStringBuilder;
+import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -49,7 +52,13 @@ public class MainActivity extends Activity {
     private TextView statusPause;
     private TextView statusNote;
     private TextView statusMissing;
+    private TextView statusCounts;
     private TextView introState;
+    private android.widget.ImageView iconPerm;
+    private android.widget.ImageView iconRun;
+    private android.widget.ImageView iconNote;
+    private TextView checkPerm;
+    private boolean introOpen;
     private TextView noteButton;
     private TextView appsButton;
     private LinearLayout appsCard;
@@ -59,6 +68,7 @@ public class MainActivity extends Activity {
     private long battCacheAt;
     private LinearLayout nowList;
     private String lastNowKey;
+    private android.widget.ScrollView scroll;
     private final TextView[] profileButtons = new TextView[4];
     private TextView log;
     private LinearLayout content;
@@ -118,7 +128,7 @@ public class MainActivity extends Activity {
         sIcons = Keeper.prefs(this).getString(Keeper.P_ICONS, "letter");
         applyPalette();
 
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         if (!isGlass()) {
             scroll.setBackgroundColor(cPage);
         }
@@ -163,7 +173,7 @@ public class MainActivity extends Activity {
         content.addView(title);
 
         final boolean permNow = Keeper.hasPermission(this);
-        boolean introOpen = Keeper.prefs(this).getBoolean("intro_open", !permNow);
+        introOpen = Keeper.prefs(this).getBoolean("intro_open", !permNow);
 
         LinearLayout introHead = new LinearLayout(this);
         introHead.setOrientation(LinearLayout.HORIZONTAL);
@@ -185,12 +195,23 @@ public class MainActivity extends Activity {
         headTitle.setTextSize(15);
         headTitle.setTextColor(cText);
         headTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        LinearLayout iconRow = new LinearLayout(this);
+        iconRow.setOrientation(LinearLayout.HORIZONTAL);
+        iconRow.setPadding(0, dp(4), 0, 0);
+        iconPerm = statusIcon(R.drawable.ic_perm, "Разрешение");
+        iconRun = statusIcon(R.drawable.ic_eye, "Слежение");
+        iconNote = statusIcon(R.drawable.ic_chat, "Уведомления");
+        iconRow.addView(iconPerm);
+        iconRow.addView(iconRun);
+        iconRow.addView(iconNote);
         introState = new TextView(this);
-        introState.setText(permNow ? "разрешение уже есть" : "нужно разрешение");
+        introState.setText("");
         introState.setTextSize(12);
-        introState.setTextColor(permNow ? cGood : cBad);
+        introState.setTextColor(cMuted);
         introState.setPadding(0, dp(2), 0, 0);
+        introState.setVisibility(introOpen ? View.VISIBLE : View.GONE);
         headCol.addView(headTitle);
+        headCol.addView(iconRow);
         headCol.addView(introState);
         introHead.addView(headCol);
 
@@ -203,6 +224,44 @@ public class MainActivity extends Activity {
 
         final LinearLayout introBody = new LinearLayout(this);
         introBody.setOrientation(LinearLayout.VERTICAL);
+
+        statusCounts = new TextView(this);
+        statusCounts.setTextSize(13);
+        statusCounts.setTextColor(cText);
+        statusCounts.setPadding(0, dp(10), 0, 0);
+        introBody.addView(statusCounts);
+
+        statusMissing = new TextView(this);
+        statusMissing.setTextSize(13);
+        statusMissing.setTextColor(cBad);
+        statusMissing.setPadding(0, dp(6), 0, 0);
+        statusMissing.setVisibility(View.GONE);
+        introBody.addView(statusMissing);
+
+        checkPerm = new TextView(this);
+        checkPerm.setText("Проверить разрешение");
+        checkPerm.setTextSize(14);
+        checkPerm.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        checkPerm.setGravity(Gravity.CENTER);
+        checkPerm.setMinHeight(dp(44));
+        checkPerm.setPadding(dp(10), dp(10), dp(10), dp(10));
+        checkPerm.setClickable(true);
+        checkPerm.setFocusable(true);
+        checkPerm.setOnClickListener(v -> {
+            refreshStatus();
+            if (!Keeper.hasPermission(this)) {
+                toast("Разрешения пока нет");
+                return;
+            }
+            String error = Keeper.write(this, Keeper.read(this));
+            toast(error == null ? "Разрешение есть, запись работает" : "Не получилось: " + error);
+            refreshStatus();
+        });
+        styleButton(checkPerm, STYLE_NORMAL);
+        LinearLayout.LayoutParams cplp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cplp.topMargin = sGap;
+        introBody.addView(checkPerm, cplp);
 
         TextView about = new TextView(this);
         about.setText("HyperOS выкидывает приложение из списка служб специальных возможностей "
@@ -265,60 +324,52 @@ public class MainActivity extends Activity {
 
         introBody.setVisibility(introOpen ? View.VISIBLE : View.GONE);
         introHead.setOnClickListener(v -> {
-            boolean open = introBody.getVisibility() != View.VISIBLE;
-            introBody.setVisibility(open ? View.VISIBLE : View.GONE);
-            chev.setText(open ? "▾" : "▸");
-            Keeper.prefs(this).edit().putBoolean("intro_open", open).apply();
+            introOpen = introBody.getVisibility() != View.VISIBLE;
+            introBody.setVisibility(introOpen ? View.VISIBLE : View.GONE);
+            chev.setText(introOpen ? "▾" : "▸");
+            Keeper.prefs(this).edit().putBoolean("intro_open", introOpen).apply();
+            refreshStatus();
         });
         content.addView(introHead);
         content.addView(introBody);
 
-        LinearLayout statusCard = card();
-        statusPerm = kv(statusCard, "Разрешение");
-        statusRun = kv(statusCard, "Слежение");
-        statusBase = kv(statusCard, "В наборе");
-        statusNow = kv(statusCard, "Включено");
-        statusPause = kv(statusCard, "Пауза");
-        statusNote = kv(statusCard, "Уведомления");
-        statusMissing = new TextView(this);
-        statusMissing.setTextSize(13);
-        statusMissing.setTextColor(cBad);
-        statusMissing.setPadding(0, dp(6), 0, 0);
-        statusMissing.setVisibility(View.GONE);
-        statusCard.addView(statusMissing);
-        content.addView(statusCard);
-
         addSection("Слежение");
 
-        addButton("Проверить разрешение", STYLE_NORMAL, v -> {
-            refreshStatus();
-            if (!Keeper.hasPermission(this)) {
-                toast("Разрешения пока нет");
-                return;
-            }
-            String error = Keeper.write(this, Keeper.read(this));
-            toast(error == null ? "Разрешение есть, запись работает" : "Не получилось: " + error);
-            refreshStatus();
-        });
+        LinearLayout pickRow = new LinearLayout(this);
+        pickRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pickLp.topMargin = sGap;
+        content.addView(pickRow, pickLp);
+        TextView servicesBtn = new TextView(this);
+        servicesBtn.setText("Службы для слежения…");
+        servicesBtn.setTextSize(14);
+        servicesBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        servicesBtn.setGravity(Gravity.CENTER);
+        servicesBtn.setMinHeight(dp(48));
+        servicesBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        servicesBtn.setClickable(true);
+        servicesBtn.setFocusable(true);
+        servicesBtn.setOnClickListener(v -> chooseServices());
+        styleButton(servicesBtn, STYLE_NORMAL);
+        LinearLayout.LayoutParams halfLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        halfLp.rightMargin = sGap;
+        pickRow.addView(servicesBtn, halfLp);
 
-        addButton("Запомнить текущий набор и включить слежение", STYLE_PRIMARY, v -> {
-            String now = Keeper.read(this);
-            if (now == null || now.trim().isEmpty()) {
-                toast("Сейчас не включено ни одной службы — сначала включи нужные");
-                return;
-            }
-            Keeper.prefs(this).edit()
-                    .putString(Keeper.P_BASE, Keeper.join(Keeper.split(now)))
-                    .putLong(Keeper.P_PAUSE_UNTIL, 0L)
-                    .apply();
-            saveActiveProfile();
-            Keeper.log(this, "запомнил " + Keeper.split(now).size() + " служб");
-            startService();
-            refreshStatus();
-            toast("Запомнил и слежу");
-        });
-
-        addButton("Выбрать службы для слежения…", STYLE_NORMAL, v -> chooseServices());
+        appsButton = new TextView(this);
+        appsButton.setText("Приложения…");
+        appsButton.setTextSize(14);
+        appsButton.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        appsButton.setGravity(Gravity.CENTER);
+        appsButton.setMinHeight(dp(48));
+        appsButton.setPadding(dp(10), dp(10), dp(10), dp(10));
+        appsButton.setClickable(true);
+        appsButton.setFocusable(true);
+        appsButton.setOnClickListener(v -> chooseApps());
+        styleButton(appsButton, STYLE_NORMAL);
+        pickRow.addView(appsButton, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         addButton("Пауза 10 минут (менять настройки вручную)", STYLE_NORMAL, v -> {
             Keeper.prefs(this).edit()
@@ -335,7 +386,6 @@ public class MainActivity extends Activity {
         });
 
         addSection("Приложения");
-        appsButton = addButton("Выбрать приложения для настроек…", STYLE_NORMAL, v -> chooseApps());
         TextView appsHint = new TextView(this);
         appsHint.setText("Нажми на выбранное приложение — откроются его настройки: "
                 + "работа в фоне, автозапуск HyperOS, батарея. Выставить их самой HyperOS "
@@ -377,26 +427,44 @@ public class MainActivity extends Activity {
         content.addView(noteAbout);
 
         addSection("Оформление");
-        addButton("Тема оформления", STYLE_NORMAL, v -> chooseTheme());
-        addButton("Цвет оформления", STYLE_NORMAL, v -> chooseAccent());
-        addButton("Значки у приложений", STYLE_NORMAL, v -> chooseIcons());
+        addButton("Фон и цвет", STYLE_NORMAL, v -> chooseAppearance());
 
         addSection("Профили");
         TextView profHint = new TextView(this);
         profHint.setText("Нажмите профиль — он выберется и запомнит текущие настройки. Дальше всё, что "
-                + "меняете (тема, цвет, значки, уведомления, набор служб), сохраняется в нём само. "
+                + "меняете (тема, цвет, уведомления, набор служб), сохраняется в нём само. "
                 + "Другой профиль — другие настройки. Долгое нажатие — перезаписать или очистить.");
         profHint.setTextSize(12);
         profHint.setTextColor(cMuted);
         profHint.setPadding(0, 0, 0, dp(6));
         content.addView(profHint);
+        LinearLayout profileRow = new LinearLayout(this);
+        profileRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prlp.topMargin = sGap;
+        content.addView(profileRow, prlp);
         for (int i = 1; i <= 3; i++) {
             final int n = i;
-            TextView b = addButton("Профиль " + n, STYLE_NORMAL, v -> openProfile(n));
+            TextView b = new TextView(this);
+            b.setText("Профиль " + n);
+            b.setTextSize(15);
+            b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            b.setGravity(Gravity.CENTER);
+            b.setMinHeight(dp(48));
+            b.setPadding(dp(4), dp(12), dp(4), dp(12));
+            b.setClickable(true);
+            b.setFocusable(true);
+            b.setOnClickListener(v -> openProfile(n));
             b.setOnLongClickListener(v -> {
                 profileMenu(n);
                 return true;
             });
+            styleButton(b, STYLE_NORMAL);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.rightMargin = i < 3 ? sGap : 0;
+            profileRow.addView(b, lp);
             profileButtons[i] = b;
         }
 
@@ -412,8 +480,43 @@ public class MainActivity extends Activity {
         log.setTextColor(cMuted);
         log.setTypeface(Typeface.MONOSPACE);
         log.setPadding(0, dp(10), 0, 0);
+        log.setMaxLines(8);
+        log.setEllipsize(android.text.TextUtils.TruncateAt.END);
         infoCard.addView(log);
+
+        LinearLayout logRow = new LinearLayout(this);
+        logRow.setOrientation(LinearLayout.HORIZONTAL);
+        logRow.setPadding(0, dp(8), 0, 0);
+        TextView logAll = smallButton("Весь журнал", v -> showLog());
+        TextView logClear = smallButton("Очистить", v -> {
+            Keeper.prefs(this).edit().putString(Keeper.P_LOG, "").apply();
+            toast("Журнал очищен");
+            refreshStatus();
+        });
+        logRow.addView(logAll);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.leftMargin = sGap;
+        logRow.addView(logClear, llp);
+        infoCard.addView(logRow);
         content.addView(infoCard);
+
+        addButton("Запомнить текущий набор и включить слежение", STYLE_PRIMARY, v -> {
+            String now = Keeper.read(this);
+            if (now == null || now.trim().isEmpty()) {
+                toast("Сейчас не включено ни одной службы — сначала включи нужные");
+                return;
+            }
+            Keeper.prefs(this).edit()
+                    .putString(Keeper.P_BASE, Keeper.join(Keeper.split(now)))
+                    .putLong(Keeper.P_PAUSE_UNTIL, 0L)
+                    .apply();
+            saveActiveProfile();
+            Keeper.log(this, "запомнил " + Keeper.split(now).size() + " служб");
+            startService();
+            refreshStatus();
+            toast("Запомнил и слежу");
+        });
 
         // A recreation (theme, accent, profile) must not poke the service; only a fresh launch
         // after the app was killed needs it back.
@@ -426,6 +529,22 @@ public class MainActivity extends Activity {
                 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
+
+        // Theme/accent/profile changes recreate the screen: keep the place the user was reading.
+        if (savedInstanceState != null) {
+            final int scrollY = savedInstanceState.getInt("scroll_y", 0);
+            if (scrollY > 0 && scroll != null) {
+                scroll.post(() -> scroll.scrollTo(0, scrollY));
+            }
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (scroll != null) {
+            outState.putInt("scroll_y", scroll.getScrollY());
         }
     }
 
@@ -807,6 +926,152 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
+    /**
+     * One dialog, two columns: backgrounds on the left, button/accent colours on the right.
+     * Picking either one applies it, saves it into the active profile and rebuilds the screen
+     * (the scroll position is restored by onSaveInstanceState).
+     */
+    private void chooseAppearance() {
+        int themeChecked = 0;
+        for (int i = 0; i < THEMES.length; i++) {
+            if (THEMES[i].equals(sTheme)) {
+                themeChecked = i;
+            }
+        }
+        int accentChecked = 0;
+        try {
+            accentChecked = Integer.parseInt(sAccent);
+        } catch (Throwable ignored) {
+        }
+        if (accentChecked < 0 || accentChecked >= ACCENT_NAMES.length) {
+            accentChecked = 0;
+        }
+
+        final android.app.AlertDialog[] holder = new android.app.AlertDialog[1];
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.HORIZONTAL);
+        root.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        LinearLayout backgrounds = new LinearLayout(this);
+        backgrounds.setOrientation(LinearLayout.VERTICAL);
+        TextView bgHead = new TextView(this);
+        bgHead.setText("Фон");
+        bgHead.setTextSize(12);
+        bgHead.setTextColor(cMuted);
+        bgHead.setPadding(dp(4), dp(4), dp(4), dp(8));
+        backgrounds.addView(bgHead);
+        for (int i = 0; i < THEMES.length; i++) {
+            final int which = i;
+            boolean selected = i == themeChecked;
+            TextView row = new TextView(this);
+            row.setText((selected ? "✓ " : "") + THEME_NAMES[i]);
+            row.setTextSize(13);
+            row.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            row.setTextColor(selected ? cAccentFg : cText);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinHeight(dp(40));
+            row.setPadding(dp(10), dp(6), dp(10), dp(6));
+            row.setClickable(true);
+            row.setFocusable(true);
+            if (selected) {
+                row.setBackground(rounded(cAccent, dp(10), 0));
+            } else {
+                row.setBackground(ripple(cCard, dp(10), cStroke,
+                        night ? 0x22FFFFFF : 0x11000000));
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = i == 0 ? 0 : dp(6);
+            row.setLayoutParams(lp);
+            row.setOnClickListener(v -> {
+                String pick = THEMES[which];
+                Keeper.prefs(this).edit().putString(Keeper.P_THEME, pick).apply();
+                sTheme = pick;
+                saveActiveProfile();
+                Keeper.log(this, "оформление: тема "
+                        + THEME_NAMES[which].toLowerCase(java.util.Locale.ROOT));
+                if (holder[0] != null) {
+                    holder[0].dismiss();
+                }
+                recreate();
+            });
+            backgrounds.addView(row);
+        }
+
+        LinearLayout colors = new LinearLayout(this);
+        colors.setOrientation(LinearLayout.VERTICAL);
+        TextView colorHead = new TextView(this);
+        colorHead.setText("Цвет кнопок");
+        colorHead.setTextSize(12);
+        colorHead.setTextColor(cMuted);
+        colorHead.setPadding(dp(4), dp(4), dp(4), dp(8));
+        colors.addView(colorHead);
+        for (int i = 0; i < ACCENT_NAMES.length; i++) {
+            final int which = i;
+            boolean selected = i == accentChecked;
+            int accentColor = night ? ACCENT_NIGHT[i] : ACCENT_DAY[i];
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(6), dp(10), dp(6));
+            if (selected) {
+                row.setBackground(rounded(0x00000000, dp(10), cAccent));
+            } else {
+                row.setBackground(ripple(cCard, dp(10), cStroke,
+                        night ? 0x22FFFFFF : 0x11000000));
+            }
+            View swatch = new View(this);
+            swatch.setBackground(circle(accentColor));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(18), dp(18));
+            slp.rightMargin = dp(8);
+            row.addView(swatch, slp);
+            TextView name = new TextView(this);
+            name.setText((selected ? "✓ " : "") + ACCENT_NAMES[i]);
+            name.setTextSize(13);
+            name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            name.setTextColor(cText);
+            name.setSingleLine(true);
+            row.addView(name, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = i == 0 ? 0 : dp(6);
+            row.setLayoutParams(lp);
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(v -> {
+                Keeper.prefs(this).edit().putString(Keeper.P_ACCENT, String.valueOf(which)).apply();
+                sAccent = String.valueOf(which);
+                saveActiveProfile();
+                Keeper.log(this, "оформление: цвет "
+                        + ACCENT_NAMES[which].toLowerCase(java.util.Locale.ROOT));
+                if (holder[0] != null) {
+                    holder[0].dismiss();
+                }
+                recreate();
+            });
+            colors.addView(row);
+        }
+
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        colLp.rightMargin = dp(10);
+        root.addView(backgrounds, colLp);
+        root.addView(colors, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        android.widget.ScrollView box = new android.widget.ScrollView(this);
+        box.addView(root);
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Фон и цвет")
+                .setView(box)
+                .setNegativeButton("Закрыть", null)
+                .create();
+        holder[0] = dialog;
+        dialog.show();
+    }
+
     /** Lets the user pick the colour scheme: system, light, dark, AMOLED or a glass finish. */
     private void chooseTheme() {
         int checked = 0;
@@ -847,29 +1112,6 @@ public class MainActivity extends Activity {
                     sAccent = String.valueOf(which);
                     saveActiveProfile();
                     Keeper.log(this, "оформление: цвет " + ACCENT_NAMES[which].toLowerCase(java.util.Locale.ROOT));
-                    d.dismiss();
-                    recreate();
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
-
-    /** Picks how each chosen app is marked in its row: a letter, a dot, or nothing. */
-    private void chooseIcons() {
-        final String[] values = {"letter", "dot", "none"};
-        final String[] items = {"Буква приложения", "Цветная точка", "Без значков"};
-        int checked = 0;
-        for (int i = 0; i < values.length; i++) {
-            if (values[i].equals(sIcons)) {
-                checked = i;
-            }
-        }
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("Значки у приложений")
-                .setSingleChoiceItems(items, checked, (d, which) -> {
-                    Keeper.prefs(this).edit().putString(Keeper.P_ICONS, values[which]).apply();
-                    sIcons = values[which];
-                    saveActiveProfile();
                     d.dismiss();
                     recreate();
                 })
@@ -1045,8 +1287,8 @@ public class MainActivity extends Activity {
         Set<String> pkgs = Keeper.split(key);
         if (appsButton != null) {
             appsButton.setText(pkgs.isEmpty()
-                    ? "Выбрать приложения для настроек…"
-                    : "Выбрать приложения для настроек… (" + pkgs.size() + ")");
+                    ? "Приложения…"
+                    : "Приложения… (" + pkgs.size() + ")");
         }
         PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
         // The signature carries the battery state too, so the rows refresh when it changes.
@@ -1087,24 +1329,16 @@ public class MainActivity extends Activity {
             row.setBackground(ripple(cCard, sRowRadius, cStroke,
                     night ? 0x22FFFFFF : 0x11000000));
 
-            if ("letter".equals(sIcons)) {
-                TextView badge = new TextView(this);
-                badge.setText(initial(label));
-                badge.setTextSize(15);
-                badge.setTextColor(cAccentFg);
-                badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-                badge.setGravity(Gravity.CENTER);
-                badge.setBackground(circle(cAccent));
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(36), dp(36));
-                blp.rightMargin = dp(12);
-                row.addView(badge, blp);
-            } else if ("dot".equals(sIcons)) {
-                View dot = new View(this);
-                dot.setBackground(circle(cAccent));
-                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
-                dlp.rightMargin = dp(14);
-                row.addView(dot, dlp);
+            android.widget.ImageView icon = new android.widget.ImageView(this);
+            try {
+                icon.setImageDrawable(getPackageManager().getApplicationIcon(pkg));
+            } catch (Throwable t) {
+                icon.setImageResource(android.R.drawable.sym_def_app_icon);
             }
+            icon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(36), dp(36));
+            ilp.rightMargin = dp(12);
+            row.addView(icon, ilp);
 
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
@@ -1143,15 +1377,6 @@ public class MainActivity extends Activity {
             appsCard.addView(row);
             index++;
         }
-    }
-
-    /** First letter of an app name, for the round badge in the apps card. */
-    private String initial(String label) {
-        String s = label == null ? "" : label.trim();
-        if (s.isEmpty()) {
-            return "?";
-        }
-        return s.substring(0, 1).toUpperCase(java.util.Locale.ROOT);
     }
 
     private GradientDrawable circle(int color) {
@@ -1365,18 +1590,47 @@ public class MainActivity extends Activity {
         boolean muted = !nm.areNotificationsEnabled()
                 || (ch != null && ch.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE);
 
-        if (statusPerm != null) {
-            value(statusPerm, perm ? "есть" : "нет", perm ? cGood : cBad);
-            if (introState != null) {
-                introState.setText(perm ? "разрешение уже есть" : "нужно разрешение");
-                introState.setTextColor(perm ? cGood : cBad);
+        if (introState != null) {
+            introState.setVisibility(introOpen ? View.VISIBLE : View.GONE);
+            introState.setContentDescription("разрешение " + (perm ? "есть" : "нет")
+                    + ", слежение " + (running ? "включено" : "выключено")
+                    + ", уведомления " + (muted ? "выключены" : "включены"));
+            if (introOpen) {
+                SpannableStringBuilder sb = new SpannableStringBuilder();
+                appendColored(sb, "разрешение " + (perm ? "есть" : "нет"), perm ? cGood : cBad);
+                sb.append("  ·  ");
+                appendColored(sb, "слежение " + (running ? "включено" : "выключено"),
+                        running ? cGood : cMuted);
+                sb.append("  ·  ");
+                appendColored(sb, "уведомления " + (muted ? "выключены" : "включены"),
+                        muted ? cBad : cGood);
+                introState.setText(sb);
             }
-            value(statusRun, running ? "включено" : "выключено", running ? cGood : cMuted);
-            value(statusBase, String.valueOf(base.size()), cText);
-            value(statusNow, String.valueOf(now.size()), cText);
-            value(statusPause, leftS > 0 ? (leftS / 60) + " мин " + (leftS % 60) + " с" : "нет",
-                    leftS > 0 ? cAccent : cMuted);
-            value(statusNote, muted ? "выключены в системе" : "показываются", muted ? cBad : cText);
+        }
+        if (iconPerm != null) {
+            iconPerm.setColorFilter(perm ? cGood : cBad);
+            iconPerm.setContentDescription("Разрешение: " + (perm ? "есть" : "нет"));
+            iconRun.setColorFilter(running ? cGood : cMuted);
+            iconRun.setContentDescription("Слежение: " + (running ? "включено" : "выключено"));
+            iconNote.setColorFilter(muted ? cBad : cGood);
+            iconNote.setContentDescription("Уведомления: " + (muted ? "выключены" : "включены"));
+        }
+        if (checkPerm != null) {
+            checkPerm.setVisibility(perm ? View.GONE : View.VISIBLE);
+        }
+        if (statusCounts != null) {
+            int apps = Keeper.split(Keeper.prefs(this).getString(Keeper.P_APPS, "")).size();
+            String services = plural(base.size(), "служба", "службы", "служб");
+            String appWord = plural(apps, "приложение", "приложения", "приложений");
+            String count = "В наборе: " + base.size() + " " + services + ", "
+                    + apps + " " + appWord
+                    + "  ·  Включено: " + now.size() + " "
+                    + plural(now.size(), "служба", "службы", "служб") + ", "
+                    + apps + " " + appWord;
+            if (leftS > 0) {
+                count += "  ·  пауза " + (leftS / 60) + " мин " + (leftS % 60) + " с";
+            }
+            statusCounts.setText(count);
         }
         if (statusMissing != null) {
             if (missing.isEmpty()) {
@@ -1408,7 +1662,7 @@ public class MainActivity extends Activity {
             if (b == null) {
                 continue;
             }
-            String label = i == activeProfile ? "Профиль " + i + " · выбран" : "Профиль " + i;
+            String label = i == activeProfile ? "✓ Профиль " + i : "Профиль " + i;
             if (!label.contentEquals(b.getText())) {
                 b.setText(label);
                 styleButton(b, i == activeProfile ? STYLE_SELECTED : STYLE_NORMAL);
@@ -1667,6 +1921,51 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    private TextView smallButton(String text, View.OnClickListener listener) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextSize(13);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(dp(36));
+        b.setPadding(dp(14), dp(6), dp(14), dp(6));
+        b.setClickable(true);
+        b.setFocusable(true);
+        b.setOnClickListener(listener);
+        b.setTextColor(cText);
+        b.setBackground(ripple(night ? 0xFF262A33 : 0xFFFFFFFF, dp(10), cStroke,
+                night ? 0x22FFFFFF : 0x11000000));
+        return b;
+    }
+
+    /** The whole journal in a scrollable dialog, with a copy button. */
+    private void showLog() {
+        String text = Keeper.logText(this);
+        if (text.isEmpty()) {
+            text = "Событий пока нет.";
+        }
+        android.widget.ScrollView box = new android.widget.ScrollView(this);
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextIsSelectable(true);
+        tv.setTextSize(12);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextColor(cText);
+        tv.setPadding(dp(20), dp(8), dp(20), dp(8));
+        box.addView(tv);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Журнал")
+                .setView(box)
+                .setPositiveButton("Скопировать", (d, which) -> {
+                    ClipboardManager cm =
+                            (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(ClipData.newPlainText("log", Keeper.logText(this)));
+                    toast("Скопировано");
+                })
+                .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
     private void styleButton(TextView b, int style) {
         int bg;
         int fg;
@@ -1716,6 +2015,42 @@ public class MainActivity extends Activity {
             d.setStroke(Math.max(1, dp(1)), stroke);
         }
         return d;
+    }
+
+    /** Small tinted status icon in the top card header. */
+    private android.widget.ImageView statusIcon(int res, String desc) {
+        android.widget.ImageView v = new android.widget.ImageView(this);
+        v.setImageResource(res);
+        v.setColorFilter(cMuted);
+        v.setContentDescription(desc);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(17), dp(17));
+        lp.rightMargin = dp(10);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    /** Adds coloured text to a summary line. */
+    private void appendColored(SpannableStringBuilder sb, String text, int color) {
+        int start = sb.length();
+        sb.append(text);
+        sb.setSpan(new ForegroundColorSpan(color), start, sb.length(),
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    /** Russian plural form for a count: 1 служба, 2 службы, 5 служб. */
+    private String plural(int n, String one, String few, String many) {
+        int mod100 = n % 100;
+        int mod10 = n % 10;
+        if (mod100 >= 11 && mod100 <= 14) {
+            return many;
+        }
+        if (mod10 == 1) {
+            return one;
+        }
+        if (mod10 >= 2 && mod10 <= 4) {
+            return few;
+        }
+        return many;
     }
 
     private void toast(String text) {
