@@ -1,8 +1,10 @@
 package com.buddyapps.a11ykeeper;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.provider.Settings;
 
 import java.util.ArrayList;
@@ -19,6 +21,8 @@ final class Keeper {
     static final String P_PAUSE_UNTIL = "pause_until";
     static final String P_LOG = "log";
     static final String P_QUIET = "quiet_note";
+    static final String CH_VISIBLE = "keeper";
+    static final String CH_QUIET = "keeper_quiet";
     static final String PERM = android.Manifest.permission.WRITE_SECURE_SETTINGS;
     static final String ACTION_START = "com.buddyapps.a11ykeeper.START";
     static final String ACTION_STOP = "com.buddyapps.a11ykeeper.STOP";
@@ -109,5 +113,25 @@ final class Keeper {
 
     static String logText(Context c) {
         return prefs(c).getString(P_LOG, "");
+    }
+
+    /**
+     * Starts the foreground watch, whatever the API level. Failures (HyperOS refusing a background
+     * start, a missing permission) are logged instead of crashing the caller; returns whether the
+     * start was accepted.
+     */
+    static boolean startWatch(Context c) {
+        Intent svc = new Intent(c, KeeperService.class);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                c.startForegroundService(svc);
+            } else {
+                c.startService(svc);
+            }
+            return true;
+        } catch (Throwable t) {
+            log(c, "служба не запустилась: " + t.getMessage());
+            return false;
+        }
     }
 }

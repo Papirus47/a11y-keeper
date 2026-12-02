@@ -5,12 +5,16 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -22,11 +26,23 @@ import java.util.Set;
 
 public class MainActivity extends Activity {
 
+    private static final int STYLE_PRIMARY = 0;
+    private static final int STYLE_NORMAL = 1;
+    private static final int STYLE_DANGER = 2;
+    private static final int STYLE_GOOD = 3;
+
     private TextView status;
-    private Button noteButton;
+    private TextView noteButton;
     private TextView list;
     private TextView log;
     private LinearLayout content;
+
+    private int cPage;
+    private int cCard;
+    private int cText;
+    private int cMuted;
+    private int cStroke;
+    private int cCodeBg;
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable refresh = new Runnable() {
         @Override
@@ -39,20 +55,24 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyPalette();
 
         ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(cPage);
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(16);
-        content.setPadding(pad, pad, pad, pad);
+        content.setPadding(pad, pad, pad, dp(24));
         scroll.addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(scroll);
 
         TextView title = new TextView(this);
         title.setText("A11y Keeper");
-        title.setTextSize(22);
-        title.setPadding(0, 0, 0, dp(8));
+        title.setTextSize(24);
+        title.setTextColor(cText);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setPadding(dp(2), dp(4), 0, dp(6));
         content.addView(title);
 
         TextView about = new TextView(this);
@@ -61,34 +81,38 @@ public class MainActivity extends Activity {
                 + "секунд сверяет список с сохранённым и возвращает пропавшие службы.\n\n"
                 + "Нужно одно разрешение. Проще всего выдать его командой в приложении ADB на телефоне:");
         about.setTextSize(14);
-        about.setPadding(0, 0, 0, dp(8));
+        about.setTextColor(cMuted);
+        about.setPadding(dp(2), 0, dp(2), dp(8));
         content.addView(about);
 
         final String cmd = "pm grant " + getPackageName() + " " + Keeper.PERM;
         TextView cmdView = new TextView(this);
         cmdView.setText(cmd);
         cmdView.setTextIsSelectable(true);
-        cmdView.setTypeface(android.graphics.Typeface.MONOSPACE);
+        cmdView.setTypeface(Typeface.MONOSPACE);
         cmdView.setTextSize(12);
-        cmdView.setBackgroundColor(0xFFEEEEEE);
-        cmdView.setPadding(dp(8), dp(8), dp(8), dp(8));
+        cmdView.setTextColor(cText);
+        cmdView.setBackground(rounded(cCodeBg, dp(12), cStroke));
+        cmdView.setPadding(dp(12), dp(12), dp(12), dp(12));
         content.addView(cmdView);
 
-        Button copy = new Button(this);
-        copy.setText("Скопировать команду");
-        copy.setOnClickListener(v -> {
+        addButton("Скопировать команду", STYLE_NORMAL, v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             cm.setPrimaryClip(ClipData.newPlainText("command", cmd));
             toast("Скопировано");
         });
-        content.addView(copy);
 
+        LinearLayout statusCard = card();
         status = new TextView(this);
         status.setTextSize(14);
-        status.setPadding(0, dp(10), 0, dp(6));
-        content.addView(status);
+        status.setTextColor(cText);
+        status.setLineSpacing(dp(2), 1f);
+        statusCard.addView(status);
+        content.addView(statusCard);
 
-        addButton("Проверить разрешение", v -> {
+        addSection("Слежение");
+
+        addButton("Проверить разрешение", STYLE_NORMAL, v -> {
             refreshStatus();
             if (!Keeper.hasPermission(this)) {
                 toast("Разрешения пока нет");
@@ -99,7 +123,7 @@ public class MainActivity extends Activity {
             refreshStatus();
         });
 
-        addButton("Запомнить текущий набор и включить слежение", v -> {
+        addButton("Запомнить текущий набор и включить слежение", STYLE_PRIMARY, v -> {
             String now = Keeper.read(this);
             if (now == null || now.trim().isEmpty()) {
                 toast("Сейчас не включено ни одной службы — сначала включи нужные");
@@ -115,9 +139,9 @@ public class MainActivity extends Activity {
             toast("Запомнил и слежу");
         });
 
-        addButton("Выбрать службы для слежения…", v -> chooseServices());
+        addButton("Выбрать службы для слежения…", STYLE_NORMAL, v -> chooseServices());
 
-        addButton("Пауза 10 минут (менять настройки вручную)", v -> {
+        addButton("Пауза 10 минут (менять настройки вручную)", STYLE_NORMAL, v -> {
             Keeper.prefs(this).edit()
                     .putLong(Keeper.P_PAUSE_UNTIL, System.currentTimeMillis() + 10 * 60 * 1000L).apply();
             Keeper.log(this, "пауза на 10 минут");
@@ -125,13 +149,15 @@ public class MainActivity extends Activity {
             toast("Пауза 10 минут");
         });
 
-        addButton("Остановить слежение", v -> {
+        addButton("Остановить слежение", STYLE_DANGER, v -> {
             stopService(new Intent(this, KeeperService.class));
             Keeper.prefs(this).edit().putBoolean(Keeper.P_RUNNING, false).apply();
             refreshStatus();
         });
 
-        noteButton = addButton("", v -> {
+        addSection("Уведомление");
+
+        noteButton = addButton("", STYLE_NORMAL, v -> {
             boolean q = !Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
             // commit(), not apply(): the choice must survive a service restart or a kill right after.
             boolean saved = Keeper.prefs(this).edit().putBoolean(Keeper.P_QUIET, q).commit();
@@ -144,25 +170,34 @@ public class MainActivity extends Activity {
                     : q ? "Уведомление убрано в тихие" : "Уведомление снова видно");
         });
 
+        addButton("Настройки уведомления в системе", STYLE_NORMAL, v -> openNoteSettings());
+
         TextView noteAbout = new TextView(this);
         noteAbout.setText("Слежение работает как foreground-служба, поэтому совсем без уведомления "
-                + "Android её не оставит. В тихом режиме уведомление не висит иконкой в строке состояния, "
-                + "не издаёт звуков и сворачивается вниз шторки одной строкой.");
+                + "Android её не оставит. Значок уведомления прозрачный — в строке состояния ничего "
+                + "не видно. В тихом режиме оно ещё и без звука. Убрать совсем можно в системных "
+                + "настройках уведомления (кнопка выше) — служба продолжит работать.");
         noteAbout.setTextSize(12);
-        noteAbout.setPadding(0, dp(6), 0, 0);
+        noteAbout.setTextColor(cMuted);
+        noteAbout.setPadding(dp(4), dp(4), dp(4), 0);
         content.addView(noteAbout);
 
+        addSection("Сейчас и журнал");
+
+        LinearLayout infoCard = card();
         list = new TextView(this);
         list.setTextSize(12);
-        list.setTypeface(android.graphics.Typeface.MONOSPACE);
-        list.setPadding(0, dp(10), 0, 0);
-        content.addView(list);
+        list.setTextColor(cText);
+        list.setTypeface(Typeface.MONOSPACE);
+        infoCard.addView(list);
 
         log = new TextView(this);
         log.setTextSize(12);
-        log.setTypeface(android.graphics.Typeface.MONOSPACE);
-        log.setPadding(0, dp(12), 0, 0);
-        content.addView(log);
+        log.setTextColor(cMuted);
+        log.setTypeface(Typeface.MONOSPACE);
+        log.setPadding(0, dp(10), 0, 0);
+        infoCard.addView(log);
+        content.addView(infoCard);
 
         if (Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false)) {
             startService();
@@ -190,14 +225,23 @@ public class MainActivity extends Activity {
     }
 
     private void startService() {
-        Intent svc = new Intent(this, KeeperService.class);
-        if (Build.VERSION.SDK_INT >= 26) {
-            startForegroundService(svc);
-        } else {
-            startService(svc);
-        }
+        Keeper.startWatch(this);
     }
 
+
+    /** Jumps to this app's channel screen, where the note can be switched off for good. */
+    private void openNoteSettings() {
+        boolean quiet = Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
+        Intent i = new Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName())
+                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID,
+                        quiet ? Keeper.CH_QUIET : Keeper.CH_VISIBLE);
+        try {
+            startActivity(i);
+        } catch (Throwable t) {
+            toast("Не получилось открыть настройки");
+        }
+    }
 
     /** Lets the user pick exactly which accessibility services are watched. */
     private void chooseServices() {
@@ -258,6 +302,12 @@ public class MainActivity extends Activity {
                     if (Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false)) {
                         startService();
                     }
+                    if (chosen.isEmpty()) {
+                        // Nothing to hold on to any more: do not keep a foreground service around.
+                        stopService(new Intent(this, KeeperService.class));
+                        Keeper.prefs(this).edit().putBoolean(Keeper.P_RUNNING, false).apply();
+                        toast("Набор пуст — слежение выключено");
+                    }
                     refreshStatus();
                 })
                 .setNegativeButton("Отмена", null)
@@ -296,13 +346,18 @@ public class MainActivity extends Activity {
         boolean quiet = Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
         android.app.NotificationManager nm =
                 (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        android.app.NotificationChannel ch =
+                nm.getNotificationChannel(quiet ? Keeper.CH_QUIET : Keeper.CH_VISIBLE);
+        boolean muted = !nm.areNotificationsEnabled()
+                || (ch != null && ch.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE);
         sb.append("\nУведомления приложения: ")
-                .append(nm.areNotificationsEnabled() ? "разрешены" : "выключены в системе");
+                .append(muted ? "выключены в системе (уведомления не будет)" : "показываются");
         status.setText(sb.toString());
         if (noteButton != null) {
             noteButton.setText(quiet
                     ? "Уведомление: скрыто (тихий режим) — нажми, чтобы показывать"
                     : "Уведомление: показывается — нажми, чтобы скрыть");
+            styleButton(noteButton, quiet ? STYLE_GOOD : STYLE_NORMAL);
         }
 
         StringBuilder lst = new StringBuilder("Сейчас в списке:\n");
@@ -318,14 +373,118 @@ public class MainActivity extends Activity {
         log.setText(text.isEmpty() ? "Событий пока нет." : text);
     }
 
-    private Button addButton(String text, View.OnClickListener listener) {
-        Button b = new Button(this);
+    private void applyPalette() {
+        boolean night = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        if (night) {
+            cPage = 0xFF0F1115;
+            cCard = 0xFF1C1F26;
+            cText = 0xFFF3F4F6;
+            cMuted = 0xFFB0B6C0;
+            cStroke = 0xFF343844;
+            cCodeBg = 0xFF262A33;
+        } else {
+            cPage = 0xFFF3F4F6;
+            cCard = 0xFFFFFFFF;
+            cText = 0xFF111827;
+            cMuted = 0xFF4B5563;
+            cStroke = 0xFFE5E7EB;
+            cCodeBg = 0xFFF7F8FA;
+        }
+    }
+
+    private void addSection(String title) {
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(13);
+        t.setTextColor(cMuted);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setPadding(dp(4), dp(14), dp(4), dp(2));
+        content.addView(t);
+    }
+
+    private LinearLayout card() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(rounded(cCard, dp(16), 0));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    private TextView addButton(String text, int style, View.OnClickListener listener) {
+        TextView b = new TextView(this);
         b.setText(text);
-        b.setAllCaps(false);
+        b.setTextSize(15);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         b.setGravity(Gravity.CENTER);
+        b.setMinHeight(dp(48));
+        b.setPadding(dp(16), dp(12), dp(16), dp(12));
+        b.setClickable(true);
+        b.setFocusable(true);
         b.setOnClickListener(listener);
+        b.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(android.widget.Button.class.getName());
+            }
+        });
+        styleButton(b, style);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        b.setLayoutParams(lp);
         content.addView(b);
         return b;
+    }
+
+    private void styleButton(TextView b, int style) {
+        boolean night = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        int bg;
+        int fg;
+        int stroke = 0;
+        int ripple;
+        if (style == STYLE_PRIMARY) {
+            bg = 0xFF0D84FF;
+            fg = 0xFFFFFFFF;
+            ripple = 0x33FFFFFF;
+        } else if (style == STYLE_DANGER) {
+            bg = night ? 0xFF3A1D22 : 0xFFFFF1F2;
+            fg = night ? 0xFFFF8A80 : 0xFFDC2626;
+            stroke = night ? 0x66FF8A80 : 0x33DC2626;
+            ripple = 0x22DC2626;
+        } else if (style == STYLE_GOOD) {
+            bg = night ? 0xFF143028 : 0xFFECFDF3;
+            fg = night ? 0xFF6EE7B7 : 0xFF047857;
+            stroke = night ? 0x666EE7B7 : 0x33047857;
+            ripple = 0x22047857;
+        } else {
+            bg = night ? 0xFF262A33 : 0xFFFFFFFF;
+            fg = cText;
+            stroke = cStroke;
+            ripple = night ? 0x22FFFFFF : 0x220D84FF;
+        }
+        GradientDrawable shape = rounded(bg, dp(14), stroke);
+        GradientDrawable mask = rounded(0xFFFFFFFF, dp(14), 0);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple), shape, mask));
+        b.setTextColor(fg);
+    }
+
+    private GradientDrawable rounded(int color, int radius, int stroke) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(radius);
+        if (stroke != 0) {
+            d.setStroke(Math.max(1, dp(1)), stroke);
+        }
+        return d;
     }
 
     private void toast(String text) {
