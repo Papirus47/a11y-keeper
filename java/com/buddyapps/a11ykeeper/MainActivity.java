@@ -3,14 +3,18 @@ package com.buddyapps.a11ykeeper;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -20,8 +24,11 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public class MainActivity extends Activity {
@@ -245,40 +252,106 @@ public class MainActivity extends Activity {
 
     /** Lets the user pick exactly which accessibility services are watched. */
     private void chooseServices() {
-        android.view.accessibility.AccessibilityManager am =
-                (android.view.accessibility.AccessibilityManager) getSystemService(Context.ACCESSIBILITY_SERVICE);
-        List<android.accessibilityservice.AccessibilityServiceInfo> infos =
-                am.getInstalledAccessibilityServiceList();
-        final List<String> ids = new ArrayList<>();
-        final List<String> labels = new ArrayList<>();
-        final Set<String> base = Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null));
-        final boolean[] checked = new boolean[infos.size()];
-        for (int i = 0; i < infos.size(); i++) {
-            android.accessibilityservice.AccessibilityServiceInfo info = infos.get(i);
-            String id = info.getId();
-            if (id == null || id.isEmpty()) {
-                continue;
+        final PackageManager pm = getPackageManager();
+        // Some Android builds hide services of ordinary (non-system) apps from
+        // AccessibilityManager for apps that are not accessibility tools, so ask PackageManager
+        // directly and merge with what the accessibility manager reports.
+        final Map<String, String> found = new HashMap<>();
+        final Set<String> keys = new HashSet<>();
+        try {
+            Intent query = new Intent("android.accessibilityservice.AccessibilityService");
+            for (ResolveInfo ri : pm.queryIntentServices(query, 0)) {
+                if (ri == null || ri.serviceInfo == null
+                        || ri.serviceInfo.packageName == null || ri.serviceInfo.name == null) {
+                    continue;
+                }
+                String id = canonicalId(new ComponentName(ri.serviceInfo.packageName,
+                        ri.serviceInfo.name).flattenToString());
+                if (!keys.add(id)) {
+                    continue;
+                }
+                String label;
+                try {
+                    label = String.valueOf(ri.serviceInfo.loadLabel(pm));
+                } catch (Throwable t) {
+                    label = ri.serviceInfo.packageName;
+                }
+                found.put(id, label);
             }
-            String label;
-            try {
-                label = String.valueOf(info.getResolveInfo().loadLabel(getPackageManager()));
-            } catch (Throwable t) {
-                label = Keeper.shortName(id);
-            }
-            ids.add(id);
-            labels.add(label + "\n" + Keeper.shortName(id));
-            checked[ids.size() - 1] = base.contains(id);
+        } catch (Throwable t) {
+            Keeper.log(this, "список служб: " + t.getMessage());
         }
-        if (ids.isEmpty()) {
+        // Fallback for ROMs where PackageManager hides services even with <queries>.
+        if (found.isEmpty()) {
+            try {
+                android.view.accessibility.AccessibilityManager am =
+                        (android.view.accessibility.AccessibilityManager) getSystemService(Context.ACCESSIBILITY_SERVICE);
+                for (android.accessibilityservice.AccessibilityServiceInfo info
+                        : am.getInstalledAccessibilityServiceList()) {
+                    String id = canonicalId(info.getId());
+                    if (id == null || id.isEmpty() || !keys.add(id)) {
+                        continue;
+                    }
+                    String label;
+                    try {
+                        label = String.valueOf(info.getResolveInfo().loadLabel(pm));
+                    } catch (Throwable t) {
+                        label = Keeper.shortName(id);
+                    }
+                    found.put(id, label);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (found.isEmpty()) {
             toast("Служб доступности на телефоне не найдено");
             return;
         }
 
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("Следить за службами")
-                .setMultiChoiceItems(labels.toArray(new CharSequence[0]), checked,
-                        (dialog, which, isChecked) -> checked[which] = isChecked)
-                .setPositiveButton("Сохранить", (dialog, which) -> {
+        // Short main names only: the long package/class string moves to a long-press popup.
+        final List<String> ids = new ArrayList<>(found.keySet());
+        ids.sort((a, b) -> found.get(a).compareToIgnoreCase(found.get(b)));
+        final Map<String, Integer> seen = new HashMap<>();
+        for (String id : ids) {
+            String name = found.get(id);
+            Integer n = seen.get(name);
+            seen.put(name, n == null ? 1 : n + 1);
+        }
+        final String[] labels = new String[ids.size()];
+        final boolean[] checked = new boolean[ids.size()];
+        final Set<String> base = Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null));
+        for (int i = 0; i < ids.size(); i++) {
+            String id = ids.get(i);
+            String label = found.get(id);
+            if (seen.get(label) != null && seen.get(label) > 1) {
+                label += " (" + classLeaf(id) + ")";
+            }
+            labels[i] = label;
+            checked[i] = base.contains(id);
+        }
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
+        head.setPadding(dp(24), dp(18), dp(24), dp(2));
+        TextView headTitle = new TextView(this);
+        headTitle.setText("Следить за службами");
+        headTitle.setTextSize(20);
+        headTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        headTitle.setTextColor(attrColor(android.R.attr.textColorPrimary, cText));
+        TextView headHint = new TextView(this);
+        headHint.setText("Долгое нажатие на строку — полное имя службы");
+        headHint.setTextSize(12);
+        headHint.setTextColor(attrColor(android.R.attr.textColorSecondary, cMuted));
+        headHint.setPadding(0, dp(4), 0, 0);
+        head.addView(headTitle);
+        head.addView(headHint);
+
+        final android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setCustomTitle(head)
+                .setMultiChoiceItems(labels, checked,
+                        (d, which, isChecked) -> checked[which] = isChecked)
+                .setPositiveButton("Сохранить", (d, which) -> {
                     LinkedHashSet<String> chosen = new LinkedHashSet<>();
                     for (int i = 0; i < ids.size(); i++) {
                         if (checked[i]) {
@@ -311,7 +384,59 @@ public class MainActivity extends Activity {
                     refreshStatus();
                 })
                 .setNegativeButton("Отмена", null)
-                .show();
+                .create();
+        dialog.setOnShowListener(d -> dialog.getListView().setOnItemLongClickListener(
+                (parent, view, position, rowId) -> {
+                    new android.app.AlertDialog.Builder(MainActivity.this)
+                            .setTitle(labels[position])
+                            .setMessage(ids.get(position))
+                            .setPositiveButton("OK", null)
+                            .show();
+                    return true;
+                }));
+        dialog.show();
+    }
+
+    /** Last part of a component's class: MLAccessibilityService for …world.MLAccessibilityService. */
+    private static String classLeaf(String component) {
+        int slash = component.indexOf('/');
+        String cls = slash >= 0 ? component.substring(slash + 1) : component;
+        int dot = cls.lastIndexOf('.');
+        return dot >= 0 ? cls.substring(dot + 1) : cls;
+    }
+
+    /**
+     * One spelling per component: "pkg/.Class" and "pkg/pkg.Class" are the same service, and the
+     * system reports it in either form in different places.
+     */
+    private static String canonicalId(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        ComponentName cn = ComponentName.unflattenFromString(raw);
+        if (cn == null) {
+            return raw;
+        }
+        String cls = cn.getClassName();
+        if (cls.startsWith(".")) {
+            cls = cn.getPackageName() + cls;
+        }
+        return new ComponentName(cn.getPackageName(), cls).flattenToString();
+    }
+
+    /** A colour from the current dialog/app theme, with a fallback for odd OEM themes. */
+    private int attrColor(int attr, int fallback) {
+        TypedValue tv = new TypedValue();
+        if (getTheme().resolveAttribute(attr, tv, true)) {
+            if (tv.resourceId != 0) {
+                try {
+                    return getResources().getColor(tv.resourceId, getTheme());
+                } catch (Throwable ignored) {
+                }
+            }
+            return tv.data;
+        }
+        return fallback;
     }
 
     private void refreshStatus() {
