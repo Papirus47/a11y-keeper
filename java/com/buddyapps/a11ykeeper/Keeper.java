@@ -1,0 +1,112 @@
+package com.buddyapps.a11ykeeper;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.provider.Settings;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/** Shared helpers: reading/writing the accessibility setting and the baseline. */
+final class Keeper {
+
+    static final String KEY = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES;
+    static final String P_BASE = "baseline";
+    static final String P_RUNNING = "running";
+    static final String P_PAUSE_UNTIL = "pause_until";
+    static final String P_LOG = "log";
+    static final String PERM = android.Manifest.permission.WRITE_SECURE_SETTINGS;
+    static final String ACTION_START = "com.buddyapps.a11ykeeper.START";
+    static final String ACTION_STOP = "com.buddyapps.a11ykeeper.STOP";
+
+    private Keeper() {
+    }
+
+    static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences("keeper", Context.MODE_PRIVATE);
+    }
+
+    static boolean hasPermission(Context c) {
+        return c.checkSelfPermission(PERM) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    static String read(Context c) {
+        try {
+            return Settings.Secure.getString(c.getContentResolver(), KEY);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Writes the value; returns null on success or the error message. */
+    static String write(Context c, String value) {
+        if (!hasPermission(c)) {
+            return "нет разрешения WRITE_SECURE_SETTINGS";
+        }
+        try {
+            boolean ok = Settings.Secure.putString(c.getContentResolver(), KEY, value);
+            return ok ? null : "запись отклонена системой";
+        } catch (Throwable t) {
+            return String.valueOf(t.getMessage());
+        }
+    }
+
+    static Set<String> split(String raw) {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        if (raw != null && !raw.trim().isEmpty()) {
+            for (String part : raw.split(":")) {
+                String s = part.trim();
+                if (!s.isEmpty()) {
+                    out.add(s);
+                }
+            }
+        }
+        return out;
+    }
+
+    static String join(Set<String> names) {
+        StringBuilder sb = new StringBuilder();
+        for (String s : names) {
+            if (sb.length() > 0) {
+                sb.append(':');
+            }
+            sb.append(s);
+        }
+        return sb.toString();
+    }
+
+    /** A service's short name: package/Class */
+    static String shortName(String component) {
+        String s = component;
+        int slash = s.indexOf('/');
+        if (slash > 0) {
+            s = s.substring(0, slash) + "/" + s.substring(s.lastIndexOf('.', slash) + 1);
+        }
+        return s;
+    }
+
+    static void log(Context c, String line) {
+        SharedPreferences p = prefs(c);
+        String stamp = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                .format(new java.util.Date());
+        String entry = stamp + "  " + line;
+        List<String> lines = new ArrayList<>();
+        lines.add(entry);
+        String old = p.getString(P_LOG, "");
+        if (old != null && !old.isEmpty()) {
+            for (String l : old.split("\n")) {
+                if (!l.isEmpty() && lines.size() < 40) {
+                    lines.add(l);
+                }
+            }
+        }
+        p.edit().putString(P_LOG, String.join("\n", lines)).apply();
+    }
+
+    static String logText(Context c) {
+        return prefs(c).getString(P_LOG, "");
+    }
+}

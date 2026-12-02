@@ -1,0 +1,142 @@
+package com.buddyapps.a11ykeeper;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+
+import java.util.LinkedHashSet;
+import java.util.Set;
+
+/** Checks the accessibility setting over and over, and puts back whatever HyperOS removed. */
+public class KeeperService extends Service {
+
+    static final long PERIOD_MS = 6000L;
+    private static final String CHANNEL = "keeper";
+    private static final int NOTE_ID = 42;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                check();
+            } catch (Throwable t) {
+                Keeper.log(KeeperService.this, "ошибка: " + t.getMessage());
+            }
+            handler.postDelayed(this, PERIOD_MS);
+        }
+    };
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && Keeper.ACTION_STOP.equals(intent.getAction())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        startInForeground("следит за службами");
+        Keeper.prefs(this).edit().putBoolean(Keeper.P_RUNNING, true).apply();
+        handler.removeCallbacks(tick);
+        handler.post(tick);
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        handler.removeCallbacks(tick);
+        super.onDestroy();
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // A swipe from the recent list must not stop the watch.
+        Intent again = new Intent(this, KeeperService.class);
+        startForegroundService(again);
+        super.onTaskRemoved(rootIntent);
+    }
+
+    private void startInForeground(String text) {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm.getNotificationChannel(CHANNEL) == null) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "A11y Keeper",
+                    NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            nm.createNotificationChannel(ch);
+        }
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        Notification n = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+                .setContentTitle("A11y Keeper")
+                .setContentText(text)
+                .setOngoing(true)
+                .setContentIntent(open)
+                .build();
+        startForeground(NOTE_ID, n);
+    }
+
+    private void setNote(String text) {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        Notification n = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+                .setContentTitle("A11y Keeper")
+                .setContentText(text)
+                .setOngoing(true)
+                .setContentIntent(open)
+                .build();
+        nm.notify(NOTE_ID, n);
+    }
+
+    private void check() {
+        long pausedUntil = Keeper.prefs(this).getLong(Keeper.P_PAUSE_UNTIL, 0L);
+        if (pausedUntil > System.currentTimeMillis()) {
+            return;
+        }
+        String base = Keeper.prefs(this).getString(Keeper.P_BASE, null);
+        if (base == null || base.isEmpty()) {
+            return;
+        }
+        Set<String> want = Keeper.split(base);
+        Set<String> now = Keeper.split(Keeper.read(this));
+
+        Set<String> missing = new LinkedHashSet<>(want);
+        missing.removeAll(now);
+        if (missing.isEmpty()) {
+            return;
+        }
+        if (!Keeper.hasPermission(this)) {
+            setNote("нет разрешения на запись настроек");
+            return;
+        }
+
+        LinkedHashSet<String> merged = new LinkedHashSet<>(now);
+        merged.addAll(missing);
+        String error = Keeper.write(this, Keeper.join(merged));
+        if (error == null) {
+            StringBuilder names = new StringBuilder();
+            for (String m : missing) {
+                if (names.length() > 0) {
+                    names.append(", ");
+                }
+                names.append(Keeper.shortName(m));
+            }
+            Keeper.log(this, "вернул: " + names);
+            setNote("вернул службы: " + missing.size());
+        } else {
+            Keeper.log(this, "не смог записать: " + error);
+        }
+    }
+}
