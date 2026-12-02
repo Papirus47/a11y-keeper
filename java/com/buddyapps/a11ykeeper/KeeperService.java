@@ -22,6 +22,9 @@ public class KeeperService extends Service {
     private static final String CHANNEL_QUIET = "keeper_quiet";
     private static final int NOTE_ID = 42;
 
+    /** Mode the current note was posted in, so a change swaps the note instead of stacking it. */
+    private Boolean appliedQuiet;
+
     private boolean quiet() {
         return Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
     }
@@ -91,27 +94,46 @@ public class KeeperService extends Service {
         return b.build();
     }
 
-    private void startInForeground(String text) {
-        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL, "Слежение",
-                    NotificationManager.IMPORTANCE_LOW);
-            ch.setShowBadge(false);
-            nm.createNotificationChannel(ch);
+    /**
+     * Makes sure the channel has the importance we want. HyperOS (and the user's own taps) can change
+     * or drop a channel, so a mismatch is recreated instead of being trusted.
+     */
+    private void ensureChannel(NotificationManager nm, String id, CharSequence name, int importance) {
+        NotificationChannel ch = nm.getNotificationChannel(id);
+        if (ch != null && ch.getImportance() == importance) {
+            return;
         }
-        if (nm.getNotificationChannel(CHANNEL_QUIET) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_QUIET, "Слежение (тихо)",
-                    NotificationManager.IMPORTANCE_MIN);
-            ch.setShowBadge(false);
+        if (ch != null) {
+            nm.deleteNotificationChannel(id);
+        }
+        ch = new NotificationChannel(id, name, importance);
+        ch.setShowBadge(false);
+        if (importance <= NotificationManager.IMPORTANCE_MIN) {
             ch.setSound(null, null);
             ch.enableVibration(false);
-            nm.createNotificationChannel(ch);
         }
+        ch.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+        nm.createNotificationChannel(ch);
+    }
+
+    private void startInForeground(String text) {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        ensureChannel(nm, CHANNEL, "Слежение", NotificationManager.IMPORTANCE_LOW);
+        ensureChannel(nm, CHANNEL_QUIET, "Слежение (тихо)", NotificationManager.IMPORTANCE_MIN);
+        boolean q = quiet();
+        if (appliedQuiet != null && appliedQuiet != q) {
+            // The old note was posted on the other channel: drop it, or HyperOS keeps showing it.
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        }
+        nm.cancel(NOTE_ID);
         startForeground(NOTE_ID, buildNote(text));
+        appliedQuiet = q;
     }
 
     private void setNote(String text) {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        ensureChannel(nm, CHANNEL, "Слежение", NotificationManager.IMPORTANCE_LOW);
+        ensureChannel(nm, CHANNEL_QUIET, "Слежение (тихо)", NotificationManager.IMPORTANCE_MIN);
         nm.notify(NOTE_ID, buildNote(text));
     }
 

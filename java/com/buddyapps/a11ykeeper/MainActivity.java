@@ -133,12 +133,15 @@ public class MainActivity extends Activity {
 
         noteButton = addButton("", v -> {
             boolean q = !Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
-            Keeper.prefs(this).edit().putBoolean(Keeper.P_QUIET, q).apply();
+            // commit(), not apply(): the choice must survive a service restart or a kill right after.
+            boolean saved = Keeper.prefs(this).edit().putBoolean(Keeper.P_QUIET, q).commit();
+            Keeper.log(this, q ? "уведомление: тихий режим" : "уведомление: обычный режим");
             if (Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false)) {
                 startService();
             }
             refreshStatus();
-            toast(q ? "Уведомление убрано в тихие" : "Уведомление снова видно");
+            toast(!saved ? "Не удалось сохранить выбор"
+                    : q ? "Уведомление убрано в тихие" : "Уведомление снова видно");
         });
 
         TextView noteAbout = new TextView(this);
@@ -290,9 +293,12 @@ public class MainActivity extends Activity {
                 sb.append(Keeper.shortName(m));
             }
         }
-        status.setText(sb.toString());
-
         boolean quiet = Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
+        android.app.NotificationManager nm =
+                (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        sb.append("\nУведомления приложения: ")
+                .append(nm.areNotificationsEnabled() ? "разрешены" : "выключены в системе");
+        status.setText(sb.toString());
         if (noteButton != null) {
             noteButton.setText(quiet
                     ? "Уведомление: скрыто (тихий режим) — нажми, чтобы показывать"
