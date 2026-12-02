@@ -446,49 +446,150 @@ public class MainActivity extends Activity {
             return;
         }
 
-        final List<String> pkgs = new ArrayList<>(found.keySet());
-        pkgs.sort((a, b) -> found.get(a).compareToIgnoreCase(found.get(b)));
-        final String[] labels = new String[pkgs.size()];
-        final boolean[] checked = new boolean[pkgs.size()];
+        final List<String> all = new ArrayList<>(found.keySet());
+        all.sort((a, b) -> found.get(a).compareToIgnoreCase(found.get(b)));
         final Set<String> chosen = Keeper.split(Keeper.prefs(this).getString(Keeper.P_APPS, null));
-        for (int i = 0; i < pkgs.size(); i++) {
-            labels[i] = found.get(pkgs.get(i));
-            checked[i] = chosen.contains(pkgs.get(i));
+        final Map<String, Boolean> state = new HashMap<>();
+        for (String pkg : all) {
+            state.put(pkg, chosen.contains(pkg));
         }
 
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.VERTICAL);
-        head.setPadding(dp(24), dp(18), dp(24), dp(2));
-        TextView headTitle = new TextView(this);
-        headTitle.setText("Приложения");
-        headTitle.setTextSize(20);
-        headTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        headTitle.setTextColor(attrColor(android.R.attr.textColorPrimary, cText));
-        TextView headHint = new TextView(this);
-        headHint.setText("Отметь приложения, которым нужен фон (VPN, музыка, мессенджеры)");
-        headHint.setTextSize(12);
-        headHint.setTextColor(attrColor(android.R.attr.textColorSecondary, cMuted));
-        headHint.setPadding(0, dp(4), 0, 0);
-        head.addView(headTitle);
-        head.addView(headHint);
+        final android.app.Dialog dialog = new android.app.Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        root.setPadding(pad, dp(14), pad, dp(6));
 
-        new android.app.AlertDialog.Builder(this)
-                .setCustomTitle(head)
-                .setMultiChoiceItems(labels, checked,
-                        (d, which, isChecked) -> checked[which] = isChecked)
-                .setPositiveButton("Сохранить", (d, which) -> {
-                    LinkedHashSet<String> picked = new LinkedHashSet<>();
-                    for (int i = 0; i < pkgs.size(); i++) {
-                        if (checked[i]) {
-                            picked.add(pkgs.get(i));
-                        }
+        TextView title = new TextView(this);
+        title.setText("Приложения");
+        title.setTextSize(20);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setTextColor(attrColor(android.R.attr.textColorPrimary, cText));
+        TextView hint = new TextView(this);
+        hint.setText("Отметь приложения, которым нужен фон (VPN, музыка, мессенджеры)");
+        hint.setTextSize(12);
+        hint.setTextColor(attrColor(android.R.attr.textColorSecondary, cMuted));
+        hint.setPadding(0, dp(4), 0, 0);
+        root.addView(title);
+        root.addView(hint);
+
+        final android.widget.EditText search = new android.widget.EditText(this);
+        search.setSingleLine(true);
+        search.setHint("Поиск по названию");
+        search.setTextSize(15);
+        search.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(10);
+        root.addView(search, slp);
+
+        final List<String> visible = new ArrayList<>(all);
+        final android.widget.ListView listView = new android.widget.ListView(this);
+        listView.setDivider(null);
+        final android.widget.BaseAdapter adapter = new android.widget.BaseAdapter() {
+            @Override
+            public int getCount() {
+                return visible.size();
+            }
+
+            @Override
+            public Object getItem(int position) {
+                return visible.get(position);
+            }
+
+            @Override
+            public long getItemId(int position) {
+                return position;
+            }
+
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                android.widget.CheckedTextView tv;
+                if (convertView instanceof android.widget.CheckedTextView) {
+                    tv = (android.widget.CheckedTextView) convertView;
+                } else {
+                    tv = (android.widget.CheckedTextView) getLayoutInflater().inflate(
+                            android.R.layout.simple_list_item_multiple_choice, parent, false);
+                }
+                String pkg = visible.get(position);
+                tv.setText(found.get(pkg));
+                tv.setChecked(Boolean.TRUE.equals(state.get(pkg)));
+                return tv;
+            }
+        };
+        listView.setAdapter(adapter);
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            String pkg = visible.get(position);
+            state.put(pkg, !Boolean.TRUE.equals(state.get(pkg)));
+            adapter.notifyDataSetChanged();
+        });
+        int listHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.5f);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listHeight);
+        llp.topMargin = dp(6);
+        root.addView(listView, llp);
+
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                String q = s.toString().trim().toLowerCase(java.util.Locale.ROOT);
+                visible.clear();
+                for (String pkg : all) {
+                    if (q.isEmpty()
+                            || found.get(pkg).toLowerCase(java.util.Locale.ROOT).contains(q)
+                            || pkg.toLowerCase(java.util.Locale.ROOT).contains(q)) {
+                        visible.add(pkg);
                     }
-                    Keeper.prefs(this).edit().putString(Keeper.P_APPS, Keeper.join(picked)).apply();
-                    lastAppsKey = "";
-                    refreshStatus();
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
+                }
+                adapter.notifyDataSetChanged();
+                listView.setSelection(0);
+            }
+        });
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setGravity(Gravity.END);
+        android.widget.Button cancel = new android.widget.Button(this);
+        cancel.setText("Отмена");
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        android.widget.Button save = new android.widget.Button(this);
+        save.setText("Сохранить");
+        save.setOnClickListener(v -> {
+            LinkedHashSet<String> picked = new LinkedHashSet<>();
+            for (String pkg : all) {
+                if (Boolean.TRUE.equals(state.get(pkg))) {
+                    picked.add(pkg);
+                }
+            }
+            Keeper.prefs(this).edit().putString(Keeper.P_APPS, Keeper.join(picked)).apply();
+            lastAppsKey = "";
+            dialog.dismiss();
+            refreshStatus();
+        });
+        buttons.addView(cancel);
+        buttons.addView(save);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(4);
+        root.addView(buttons, blp);
+
+        dialog.setContentView(root);
+        dialog.setOnShowListener(d -> {
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setLayout(
+                        (int) (getResources().getDisplayMetrics().widthPixels * 0.92f),
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+        });
+        dialog.show();
     }
 
     /** Rebuilds the chosen-apps card, only when the selection actually changed. */
