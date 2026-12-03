@@ -205,30 +205,35 @@ public class MainActivity extends Activity {
         LinearLayout iconRow = new LinearLayout(this);
         iconRow.setOrientation(LinearLayout.HORIZONTAL);
         iconRow.setPadding(0, dp(2), 0, 0);
-        iconPerm = statusIcon(R.drawable.ic_perm, "Разрешение");
-        iconRun = statusIcon(R.drawable.ic_eye, "Слежение");
-        iconNote = statusIcon(R.drawable.ic_chat, "Уведомления");
         iconServices = statusIcon(R.drawable.ic_services, "Службы");
         iconApps = statusIcon(R.drawable.ic_apps, "Приложения");
-        capPerm = statusCap();
-        capRun = statusCap();
-        capNote = statusCap();
+        iconRun = statusIcon(R.drawable.ic_eye, "Слежение");
+        iconNote = statusIcon(R.drawable.ic_chat, "Уведомления");
+        iconPerm = statusIcon(R.drawable.ic_perm, "Разрешение");
         capServices = statusCap();
         capApps = statusCap();
-        iconRow.addView(statusCell(iconPerm, capPerm));
-        iconRow.addView(statusCell(iconRun, capRun));
-        iconRow.addView(statusCell(iconNote, capNote));
+        capRun = statusCap();
+        capNote = statusCap();
+        capPerm = statusCap();
         iconRow.addView(statusCell(iconServices, capServices));
         iconRow.addView(statusCell(iconApps, capApps));
+        iconRow.addView(statusCell(iconRun, capRun));
+        iconRow.addView(statusCell(iconNote, capNote));
+        iconRow.addView(statusCell(iconPerm, capPerm));
         headCol.addView(iconRow);
         showCaptions(introOpen);
         introHead.addView(headCol);
 
         final TextView chev = new TextView(this);
         chev.setText(introOpen ? "▾" : "▸");
-        chev.setTextSize(18);
-        chev.setTextColor(cMuted);
-        chev.setPadding(dp(10), 0, dp(4), 0);
+        chev.setTextSize(20);
+        chev.setTextColor(cText);
+        chev.setGravity(Gravity.CENTER);
+        chev.setMinWidth(dp(44));
+        chev.setMinHeight(dp(44));
+        chev.setPadding(dp(6), dp(6), dp(6), dp(6));
+        chev.setBackground(ripple(night ? 0x22FFFFFF : 0x11000000, dp(10), cStroke, 0x22000000));
+        chev.setContentDescription(introOpen ? "Свернуть" : "Развернуть");
         introHead.addView(chev);
 
         final LinearLayout introBody = new LinearLayout(this);
@@ -348,6 +353,7 @@ public class MainActivity extends Activity {
             introOpen = introBody.getVisibility() != View.VISIBLE;
             introBody.setVisibility(introOpen ? View.VISIBLE : View.GONE);
             chev.setText(introOpen ? "▾" : "▸");
+            chev.setContentDescription(introOpen ? "Свернуть" : "Развернуть");
             Keeper.prefs(this).edit().putBoolean("intro_open", introOpen).apply();
             showCaptions(introOpen);
             refreshStatus();
@@ -393,7 +399,7 @@ public class MainActivity extends Activity {
         pickRow.addView(servicesBtn, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        addButton("Запомнить текущий набор и включить слежение", STYLE_PRIMARY, v -> {
+        addButton("Запомнить набор и начать работу", STYLE_PRIMARY, v -> {
             String now = Keeper.read(this);
             if (now == null || now.trim().isEmpty()) {
                 toast("Сейчас не включено ни одной службы — сначала включи нужные");
@@ -407,7 +413,7 @@ public class MainActivity extends Activity {
             Keeper.log(this, "запомнил " + Keeper.split(now).size() + " служб");
             startService();
             refreshStatus();
-            toast("Запомнил и слежу");
+            toast("Набор запомнен, работаю");
         });
 
         addButton("Пауза (до выключения экрана)", STYLE_NORMAL, v -> {
@@ -444,8 +450,9 @@ public class MainActivity extends Activity {
         appsTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         appsTitle.setPadding(0, sSectionTop, 0, dp(4));
         final TextView appsHint = new TextView(this);
-        appsHint.setText("Сверху выбери приложения и службы. Ниже — то, что уже добавили: слева "
-                + "приложения, справа службы. Нажми на строку — откроются настройки или полное имя.");
+        appsHint.setText("Нажми «Приложения…» или «Службы…», чтобы выбрать. Ниже — то, что уже "
+                + "добавили: слева приложения, справа службы. Нажми на строку — откроются настройки "
+                + "или полное имя.");
         appsHint.setTextSize(12);
         appsHint.setTextColor(cMuted);
         appsHint.setPadding(0, dp(2), 0, dp(4));
@@ -526,9 +533,64 @@ public class MainActivity extends Activity {
         content.addView(noteAbout);
 
         addSection("Оформление");
-        addButton("Фон и цвет", STYLE_NORMAL, v -> chooseAppearance());
+        LinearLayout split = new LinearLayout(this);
+        split.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+        slp.topMargin = sGap;
+        content.addView(split, slp);
 
-        addSection("Профили");
+        final float corner = dp(14);
+        TextView bgHalf = new TextView(this);
+        bgHalf.setText("Фон");
+        bgHalf.setTextSize(14);
+        bgHalf.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        bgHalf.setGravity(Gravity.CENTER);
+        bgHalf.setTextColor(cText);
+        android.graphics.drawable.GradientDrawable bgDraw = new android.graphics.drawable.GradientDrawable();
+        bgDraw.setColor(cPage);
+        bgDraw.setCornerRadii(new float[]{corner, corner, 0, 0, 0, 0, corner, corner});
+        bgDraw.setStroke(dp(1), cStroke);
+        bgHalf.setBackground(bgDraw);
+        bgHalf.setClickable(true);
+        bgHalf.setFocusable(true);
+        bgHalf.setContentDescription("Выбрать фон");
+        bgHalf.setOnClickListener(v -> chooseAppearance());
+        LinearLayout.LayoutParams bhlp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        bhlp.rightMargin = dp(2);
+        split.addView(bgHalf, bhlp);
+
+        TextView colorHalf = new TextView(this);
+        colorHalf.setText("Цвет");
+        colorHalf.setTextSize(14);
+        colorHalf.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        colorHalf.setGravity(Gravity.CENTER);
+        colorHalf.setTextColor(cAccentFg);
+        android.graphics.drawable.GradientDrawable cDraw = new android.graphics.drawable.GradientDrawable();
+        cDraw.setColor(cAccent);
+        cDraw.setCornerRadii(new float[]{0, 0, corner, corner, corner, corner, 0, 0});
+        cDraw.setStroke(dp(1), cStroke);
+        colorHalf.setBackground(cDraw);
+        colorHalf.setClickable(true);
+        colorHalf.setFocusable(true);
+        colorHalf.setContentDescription("Выбрать цвет");
+        colorHalf.setOnClickListener(v -> chooseAppearance());
+        split.addView(colorHalf, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        TextView profTitle = new TextView(this);
+        profTitle.setText("Профили");
+        profTitle.setTextSize(13);
+        profTitle.setTextColor(cMuted);
+        profTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        profTitle.setGravity(Gravity.CENTER);
+        profTitle.setPadding(0, sSectionTop, 0, dp(4));
+        profTitle.setClickable(true);
+        profTitle.setFocusable(true);
+        profTitle.setContentDescription("Профили. Нажми для подсказки");
+        profTitle.setOnClickListener(v -> toast(sectionHelp("Профили")));
+        content.addView(profTitle);
         boolean profOpen = Keeper.prefs(this).getBoolean("prof_hint_open", false);
         final TextView profHint = new TextView(this);
         profHint.setText("Нажмите профиль — он выберется и запомнит текущие настройки. Дальше всё, что "
@@ -536,13 +598,14 @@ public class MainActivity extends Activity {
                 + "Другой профиль — другие настройки. Долгое нажатие — перезаписать или очистить.");
         profHint.setTextSize(12);
         profHint.setTextColor(cMuted);
-        profHint.setPadding(0, 0, 0, dp(6));
+        profHint.setPadding(0, dp(4), 0, 0);
         profHint.setVisibility(profOpen ? View.VISIBLE : View.GONE);
         final TextView profToggle = new TextView(this);
         profToggle.setText(profOpen ? "Подсказка ▾" : "Подсказка ▸");
         profToggle.setTextSize(12);
         profToggle.setTextColor(cMuted);
-        profToggle.setPadding(0, dp(2), 0, 0);
+        profToggle.setGravity(Gravity.CENTER);
+        profToggle.setPadding(0, dp(8), 0, 0);
         profToggle.setClickable(true);
         profToggle.setFocusable(true);
         profToggle.setOnClickListener(v -> {
@@ -552,13 +615,11 @@ public class MainActivity extends Activity {
             Keeper.prefs(this).edit().putBoolean("prof_hint_open", open).apply();
             refreshStatus();
         });
-        content.addView(profToggle);
-        content.addView(profHint);
         LinearLayout profileRow = new LinearLayout(this);
         profileRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        prlp.topMargin = sGap;
+        prlp.topMargin = dp(2);
         content.addView(profileRow, prlp);
         for (int i = 1; i <= 3; i++) {
             final int n = i;
@@ -583,6 +644,8 @@ public class MainActivity extends Activity {
             profileRow.addView(b, lp);
             profileButtons[i] = b;
         }
+        content.addView(profToggle);
+        content.addView(profHint);
 
         addSection("Сейчас и журнал");
 
@@ -2374,12 +2437,6 @@ public class MainActivity extends Activity {
         v.setColorFilter(cMuted);
         v.setContentDescription(desc);
         v.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
-        v.setOnClickListener(x -> {
-            CharSequence d = v.getContentDescription();
-            if (d != null) {
-                toast(d.toString());
-            }
-        });
         return v;
     }
 
