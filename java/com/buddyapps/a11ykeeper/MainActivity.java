@@ -227,14 +227,19 @@ public class MainActivity extends Activity {
 
         final TextView chev = new TextView(this);
         chev.setText(introOpen ? "▾" : "▸");
-        chev.setTextSize(12);
+        chev.setTextSize(13);
         chev.setTextColor(cMuted);
         chev.setGravity(Gravity.CENTER);
-        chev.setMinHeight(dp(22));
-        chev.setPadding(0, dp(2), 0, dp(2));
+        chev.setMinWidth(dp(56));
+        chev.setMinHeight(dp(24));
+        chev.setPadding(dp(16), dp(2), dp(16), dp(2));
+        chev.setBackground(ripple(night ? 0x22FFFFFF : 0x11000000, dp(10), cStroke, 0x22000000));
         chev.setContentDescription(introOpen ? "Свернуть" : "Развернуть");
-        chev.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chevLp.gravity = Gravity.CENTER_HORIZONTAL;
+        chevLp.topMargin = dp(3);
+        chev.setLayoutParams(chevLp);
         headCol.addView(chev);
 
         final LinearLayout introBody = new LinearLayout(this);
