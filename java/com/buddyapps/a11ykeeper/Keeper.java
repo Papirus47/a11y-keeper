@@ -24,6 +24,7 @@ final class Keeper {
     static final String P_QUIET = "quiet_note";
     static final String P_APPS = "apps";
     static final String P_THEME = "theme";
+    static final String P_STYLE = "style";
     static final String P_ACCENT = "accent";
     static final String P_ICONS = "icons";
     static final String P_PROFILE_PREFIX = "profile_";
@@ -92,10 +93,10 @@ final class Keeper {
 
     /**
      * Packs the user's settings into one profile string:
-     * theme | quiet(0/1) | accent | icons | baseline services.
-     * Quiet = notifications hidden. Accent/icons = the look. Baseline = the watched service set.
+     * theme | quiet(0/1) | accent | icons | baseline services | style.
+     * Quiet = notifications hidden. Accent/icons/style = the look. Baseline = the watched set.
      */
-    static String profilePack(String theme, boolean quiet, String accent, String icons,
+    static String profilePack(String theme, String style, boolean quiet, String accent, String icons,
             Set<String> baseline) {
         StringBuilder sb = new StringBuilder();
         sb.append(theme == null || theme.isEmpty() ? "system" : theme);
@@ -107,19 +108,24 @@ final class Keeper {
         sb.append(icons == null || icons.isEmpty() ? "letter" : icons);
         sb.append('|');
         sb.append(join(baseline));
+        sb.append('|');
+        sb.append(style == null || style.isEmpty() ? "solid" : style);
         return sb.toString();
     }
 
     /**
-     * Unpacks a profile string into [theme, quiet("0"/"1"), accent, icons, baseline]. Returns null
-     * if the payload is missing or malformed.
+     * Unpacks a profile string into [theme, quiet("0"/"1"), accent, icons, baseline, style].
+     * Older five-part payloads get the "solid" style. Returns null if malformed.
      */
     static String[] profileUnpack(String payload) {
         if (payload == null || payload.isEmpty()) {
             return null;
         }
-        String[] parts = payload.split("\\|", 5);
-        if (parts.length != 5) {
+        String[] parts = payload.split("\\|", 6);
+        if (parts.length == 5) {
+            return new String[]{parts[0], parts[1], parts[2], parts[3], parts[4], "solid"};
+        }
+        if (parts.length != 6) {
             return null;
         }
         return parts;

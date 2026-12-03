@@ -86,6 +86,7 @@ public class MainActivity extends Activity {
     private TextView log;
     private LinearLayout content;
     private String sTheme;
+    private String sStyle;
     private String sAccent;
     private String sIcons;
 
@@ -110,12 +111,16 @@ public class MainActivity extends Activity {
     private static final int[] ACCENT_NIGHT = {
             0xFF4DA3FF, 0xFF34D399, 0xFFA78BFA, 0xFFFBBF24, 0xFFF472B6, 0xFF2DD4BF};
 
-    /** Colour schemes of the whole screen. */
+    /** Background schemes of the whole screen. */
     private static final String[] THEMES = {
-            "system", "light", "dark", "amoled", "glass", "frost"};
+            "system", "light", "dark", "amoled"};
     private static final String[] THEME_NAMES = {
-            "Как в системе", "Светлая", "Тёмная", "Чёрная (AMOLED)",
-            "Жидкое стекло", "Замороженное стекло"};
+            "Как в системе", "Светлая", "Тёмная", "Чёрная (AMOLED)"};
+    /** Independent style layer applied over the background. */
+    private static final String[] STYLES = {
+            "solid", "glass", "frost", "neon"};
+    private static final String[] STYLE_NAMES = {
+            "Плотный", "Жидкое стекло", "Замороженное стекло", "Неон"};
     // единая сетка отступов (размер в пикселях, высчитывается в applyPalette)
     private int sGap;      // между элементами
     private int sCardPad;  // по горизонтали внутри карточки
@@ -137,6 +142,20 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         sTheme = Keeper.prefs(this).getString(Keeper.P_THEME, "system");
+        sStyle = Keeper.prefs(this).getString(Keeper.P_STYLE, "");
+        // Migration: older versions stored the glass finishes as themes.
+        if (sStyle == null || sStyle.isEmpty()) {
+            if ("glass".equals(sTheme) || "frost".equals(sTheme)) {
+                sStyle = sTheme;
+                sTheme = "system";
+                Keeper.prefs(this).edit()
+                        .putString(Keeper.P_THEME, sTheme)
+                        .putString(Keeper.P_STYLE, sStyle)
+                        .apply();
+            } else {
+                sStyle = "solid";
+            }
+        }
         sAccent = Keeper.prefs(this).getString(Keeper.P_ACCENT, "0");
         sIcons = Keeper.prefs(this).getString(Keeper.P_ICONS, "letter");
         applyPalette();
@@ -226,7 +245,7 @@ public class MainActivity extends Activity {
         introHead.addView(headCol);
 
         final TextView chev = new TextView(this);
-        chev.setText(introOpen ? "▾" : "▸");
+        chev.setText(introOpen ? "▲" : "▼");
         chev.setTextSize(13);
         chev.setTextColor(cMuted);
         chev.setGravity(Gravity.CENTER);
@@ -287,8 +306,8 @@ public class MainActivity extends Activity {
 
         TextView about = new TextView(this);
         about.setText("HyperOS выкидывает приложение из списка служб специальных возможностей "
-                + "(при очистке памяти, ультра-энергосбережении и т.п.). Это приложение раз в несколько "
-                + "секунд сверяет список с сохранённым и возвращает пропавшие службы.");
+                + "(при очистке памяти, ультра-энергосбережении и т.п.). Это приложение "
+                + "периодически сверяет список с сохранённым и возвращает пропавшие службы.");
         about.setTextSize(14);
         about.setTextColor(cMuted);
         about.setPadding(0, dp(10), 0, dp(10));
@@ -358,7 +377,7 @@ public class MainActivity extends Activity {
         introHead.setOnClickListener(v -> {
             introOpen = introBody.getVisibility() != View.VISIBLE;
             introBody.setVisibility(introOpen ? View.VISIBLE : View.GONE);
-            chev.setText(introOpen ? "▾" : "▸");
+            chev.setText(introOpen ? "▲" : "▼");
             chev.setContentDescription(introOpen ? "Свернуть" : "Развернуть");
             Keeper.prefs(this).edit().putBoolean("intro_open", introOpen).apply();
             showCaptions(introOpen);
@@ -632,7 +651,7 @@ public class MainActivity extends Activity {
         addSection("Сейчас и журнал");
 
         TextView rateHint = new TextView(this);
-        rateHint.setText("Проверка: каждые 4 с при включённом экране, 20 с — в фоне. "
+        rateHint.setText("Проверка: каждые 15 с при включённом экране, 60 с — в фоне. "
                 + "«↺» — когда службу возвращали в последний раз.");
         rateHint.setTextSize(11);
         rateHint.setTextColor(cMuted);
@@ -1103,6 +1122,12 @@ public class MainActivity extends Activity {
                 themeChecked = i;
             }
         }
+        int styleChecked = 0;
+        for (int i = 0; i < STYLES.length; i++) {
+            if (STYLES[i].equals(sStyle)) {
+                styleChecked = i;
+            }
+        }
         int accentChecked = 0;
         try {
             accentChecked = Integer.parseInt(sAccent);
@@ -1120,17 +1145,11 @@ public class MainActivity extends Activity {
 
         LinearLayout backgrounds = new LinearLayout(this);
         backgrounds.setOrientation(LinearLayout.VERTICAL);
-        TextView bgHead = new TextView(this);
-        bgHead.setText("Фон");
-        bgHead.setTextSize(12);
-        bgHead.setTextColor(cMuted);
-        bgHead.setPadding(dp(4), dp(4), dp(4), dp(8));
+
+        // Block 1: the background, one of four.
+        TextView bgHead = blockHead("ФОН", 0);
         backgrounds.addView(bgHead);
         for (int i = 0; i < THEMES.length; i++) {
-            if (i == 3) {
-                // AMOLED lives in the colour column.
-                continue;
-            }
             final int which = i;
             boolean selected = i == themeChecked;
             TextView row = new TextView(this);
@@ -1168,49 +1187,55 @@ public class MainActivity extends Activity {
             backgrounds.addView(row);
         }
 
+        // Block 2: the style layer, one of four (glass finishes and the neon press effect).
+        backgrounds.addView(blockHead("СТИЛИ", dp(14)));
+        for (int i = 0; i < STYLES.length; i++) {
+            final int which = i;
+            boolean selected = i == styleChecked;
+            TextView row = new TextView(this);
+            row.setText((selected ? "✓ " : "") + STYLE_NAMES[i]);
+            row.setTextSize(13);
+            row.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            row.setTextColor(selected ? cAccentFg : cText);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinHeight(dp(40));
+            row.setPadding(dp(10), dp(6), dp(10), dp(6));
+            row.setClickable(true);
+            row.setFocusable(true);
+            if (selected) {
+                row.setBackground(rounded(cAccent, dp(10), 0));
+            } else {
+                row.setBackground(ripple(cCard, dp(10), cStroke,
+                        night ? 0x22FFFFFF : 0x11000000));
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = i == 0 ? 0 : dp(6);
+            row.setLayoutParams(lp);
+            row.setOnClickListener(v -> {
+                String pick = STYLES[which];
+                Keeper.prefs(this).edit().putString(Keeper.P_STYLE, pick).apply();
+                sStyle = pick;
+                saveActiveProfile();
+                Keeper.log(this, "оформление: стиль "
+                        + STYLE_NAMES[which].toLowerCase(java.util.Locale.ROOT));
+                if (holder[0] != null) {
+                    holder[0].dismiss();
+                }
+                recreate();
+            });
+            backgrounds.addView(row);
+        }
+
         LinearLayout colors = new LinearLayout(this);
         colors.setOrientation(LinearLayout.VERTICAL);
         TextView colorHead = new TextView(this);
-        colorHead.setText("Цвета");
-        colorHead.setTextSize(12);
+        colorHead.setText("ЦВЕТА");
+        colorHead.setTextSize(10);
+        colorHead.setLetterSpacing(0.08f);
         colorHead.setTextColor(cMuted);
         colorHead.setPadding(dp(4), dp(4), dp(4), dp(8));
         colors.addView(colorHead);
-
-        boolean amoledSelected = themeChecked == 3;
-        LinearLayout amoledRow = new LinearLayout(this);
-        amoledRow.setOrientation(LinearLayout.HORIZONTAL);
-        amoledRow.setGravity(Gravity.CENTER_VERTICAL);
-        amoledRow.setPadding(dp(10), dp(6), dp(10), dp(6));
-        amoledRow.setBackground(amoledSelected
-                ? rounded(0x00000000, dp(10), cAccent)
-                : ripple(cCard, dp(10), cStroke, night ? 0x22FFFFFF : 0x11000000));
-        View amoledSwatch = new View(this);
-        amoledSwatch.setBackground(rounded(0xFF000000, dp(4), cStroke));
-        LinearLayout.LayoutParams aslp = new LinearLayout.LayoutParams(dp(18), dp(18));
-        aslp.rightMargin = dp(8);
-        amoledRow.addView(amoledSwatch, aslp);
-        TextView amoledName = new TextView(this);
-        amoledName.setText((amoledSelected ? "✓ " : "") + "Чёрная (AMOLED)");
-        amoledName.setTextSize(13);
-        amoledName.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        amoledName.setTextColor(cText);
-        amoledName.setSingleLine(true);
-        amoledRow.addView(amoledName, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        amoledRow.setClickable(true);
-        amoledRow.setFocusable(true);
-        amoledRow.setOnClickListener(v -> {
-            Keeper.prefs(this).edit().putString(Keeper.P_THEME, "amoled").apply();
-            sTheme = "amoled";
-            saveActiveProfile();
-            Keeper.log(this, "оформление: тема чёрная (amoled)");
-            if (holder[0] != null) {
-                holder[0].dismiss();
-            }
-            recreate();
-        });
-        colors.addView(amoledRow);
 
         for (int i = 0; i < ACCENT_NAMES.length; i++) {
             final int which = i;
@@ -1368,16 +1393,24 @@ public class MainActivity extends Activity {
             return;
         }
         // Filled slot: apply it right away, then keep saving changes into it.
-        final String theme = parts[0];
+        String theme = parts[0];
+        String style = parts[5];
+        if (("glass".equals(theme) || "frost".equals(theme)) && "solid".equals(style)) {
+            // Old profile: the finish was stored as the theme.
+            style = theme;
+            theme = "system";
+        }
         final String accent = parts[2];
         final String icons = parts[3];
         final boolean quiet = "1".equals(parts[1]);
         final Set<String> baseline = Keeper.split(parts[4]);
         sTheme = theme;
+        sStyle = style;
         sAccent = accent;
         sIcons = icons;
         Keeper.prefs(this).edit()
                 .putString(Keeper.P_THEME, theme)
+                .putString(Keeper.P_STYLE, style)
                 .putString(Keeper.P_ACCENT, accent)
                 .putString(Keeper.P_ICONS, icons)
                 .putBoolean(Keeper.P_QUIET, quiet)
@@ -1438,11 +1471,12 @@ public class MainActivity extends Activity {
     /** Packs the settings as they are now, for a profile slot. */
     private String currentProfile() {
         String theme = sTheme == null || sTheme.isEmpty() ? "system" : sTheme;
+        String style = sStyle == null || sStyle.isEmpty() ? "solid" : sStyle;
         String accent = sAccent == null || sAccent.isEmpty() ? "0" : sAccent;
         String icons = sIcons == null || sIcons.isEmpty() ? "letter" : sIcons;
         boolean quiet = Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
         Set<String> baseline = Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null));
-        return Keeper.profilePack(theme, quiet, accent, icons, baseline);
+        return Keeper.profilePack(theme, style, quiet, accent, icons, baseline);
     }
 
     private String themeName(String theme) {
@@ -2112,25 +2146,17 @@ public class MainActivity extends Activity {
 
     private void applyPalette() {
         String t = sTheme == null ? "system" : sTheme;
-        if ("dark".equals(t) || "amoled".equals(t) || "glass".equals(t)) {
+        String style = sStyle == null ? "solid" : sStyle;
+        if ("dark".equals(t) || "amoled".equals(t) || "glass".equals(style)) {
             night = true;
-        } else if ("light".equals(t) || "frost".equals(t)) {
+        } else if ("light".equals(t) || "frost".equals(style)) {
             night = false;
         } else {
             night = (getResources().getConfiguration().uiMode
                     & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                     == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         }
-        if ("amoled".equals(t)) {
-            cPage = 0xFF000000;
-            cCard = 0xFF0B0B0D;
-            cText = 0xFFF5F5F5;
-            cMuted = 0xFF9CA3AF;
-            cStroke = 0xFF232327;
-            cCodeBg = 0xFF111113;
-            cGood = 0xFF6EE7B7;
-            cBad = 0xFFFF8A80;
-        } else if ("glass".equals(t)) {
+        if ("glass".equals(style)) {
             cPage = 0xFF0B1020;
             cCard = 0x59FFFFFF;
             cText = 0xFFFFFFFF;
@@ -2139,7 +2165,7 @@ public class MainActivity extends Activity {
             cCodeBg = 0x33FFFFFF;
             cGood = 0xFF6EE7B7;
             cBad = 0xFFFF8A80;
-        } else if ("frost".equals(t)) {
+        } else if ("frost".equals(style)) {
             cPage = 0xFFEAF0F8;
             cCard = 0xD9FFFFFF;
             cText = 0xFF0B1220;
@@ -2148,6 +2174,15 @@ public class MainActivity extends Activity {
             cCodeBg = 0xA6FFFFFF;
             cGood = 0xFF047857;
             cBad = 0xFFDC2626;
+        } else if ("amoled".equals(t)) {
+            cPage = 0xFF000000;
+            cCard = 0xFF0B0B0D;
+            cText = 0xFFF5F5F5;
+            cMuted = 0xFF9CA3AF;
+            cStroke = 0xFF232327;
+            cCodeBg = 0xFF111113;
+            cGood = 0xFF6EE7B7;
+            cBad = 0xFFFF8A80;
         } else if (night) {
             cPage = 0xFF0F1115;
             cCard = 0xFF1C1F26;
@@ -2187,7 +2222,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean isGlass() {
-        return "glass".equals(sTheme) || "frost".equals(sTheme);
+        return "glass".equals(sStyle) || "frost".equals(sStyle);
     }
 
     /**
@@ -2198,7 +2233,7 @@ public class MainActivity extends Activity {
         if (!isGlass()) {
             return;
         }
-        boolean dark = "glass".equals(sTheme);
+        boolean dark = "glass".equals(sStyle);
         android.graphics.drawable.GradientDrawable bg =
                 new android.graphics.drawable.GradientDrawable(
                         dark ? android.graphics.drawable.GradientDrawable.Orientation.TL_BR
@@ -2400,8 +2435,23 @@ public class MainActivity extends Activity {
         b.setTextColor(fg);
     }
 
+    /** Small muted label that separates one choice block from the next. */
+    private TextView blockHead(String text, int topMargin) {
+        TextView h = new TextView(this);
+        h.setText(text);
+        h.setTextSize(10);
+        h.setLetterSpacing(0.08f);
+        h.setTextColor(cMuted);
+        h.setPadding(dp(4), topMargin, dp(4), dp(6));
+        return h;
+    }
+
     /** A rounded surface with a touch ripple, used by buttons and app rows. */
     private RippleDrawable ripple(int bg, int radius, int stroke, int rippleColor) {
+        if ("neon".equals(sStyle)) {
+            // Неон: нажатие заливает кнопку мягким свечением акцентного цвета.
+            rippleColor = (cAccent & 0x00FFFFFF) | 0x66000000;
+        }
         GradientDrawable shape = rounded(bg, radius, stroke);
         GradientDrawable mask = rounded(cPage, radius, 0);
         return new RippleDrawable(ColorStateList.valueOf(rippleColor), shape, mask);

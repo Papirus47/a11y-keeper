@@ -47,7 +47,7 @@ public class KeeperService extends Service {
 
     /** Checks often while the screen is on; backs off when it is off, to save battery. */
     private long periodMs() {
-        return screenOn() ? 4000L : 20000L;
+        return screenOn() ? 15000L : 60000L;
     }
 
     /** Whether the screen is on; false on any error, which keeps the slow, battery-friendly path. */
