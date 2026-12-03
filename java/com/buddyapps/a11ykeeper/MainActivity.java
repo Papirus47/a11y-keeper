@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     private TextView runButton;
     private String lastLogText;
     private TextView appsButton;
+    private TextView servicesButton;
     private LinearLayout appsCard;
     private LinearLayout servicesCard;
     private String lastServicesKey;
@@ -226,15 +227,15 @@ public class MainActivity extends Activity {
 
         final TextView chev = new TextView(this);
         chev.setText(introOpen ? "▾" : "▸");
-        chev.setTextSize(20);
-        chev.setTextColor(cText);
+        chev.setTextSize(12);
+        chev.setTextColor(cMuted);
         chev.setGravity(Gravity.CENTER);
-        chev.setMinWidth(dp(44));
-        chev.setMinHeight(dp(44));
-        chev.setPadding(dp(6), dp(6), dp(6), dp(6));
-        chev.setBackground(ripple(night ? 0x22FFFFFF : 0x11000000, dp(10), cStroke, 0x22000000));
+        chev.setMinHeight(dp(22));
+        chev.setPadding(0, dp(2), 0, dp(2));
         chev.setContentDescription(introOpen ? "Свернуть" : "Развернуть");
-        introHead.addView(chev);
+        chev.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        headCol.addView(chev);
 
         final LinearLayout introBody = new LinearLayout(this);
         introBody.setOrientation(LinearLayout.VERTICAL);
@@ -359,6 +360,7 @@ public class MainActivity extends Activity {
             refreshStatus();
         });
         content.addView(introHead);
+        chev.setOnClickListener(v -> introHead.performClick());
         content.addView(introBody);
 
         addSection("Слежение");
@@ -386,6 +388,7 @@ public class MainActivity extends Activity {
         pickRow.addView(appsButton, halfLp);
 
         TextView servicesBtn = new TextView(this);
+        servicesButton = servicesBtn;
         servicesBtn.setText("Службы…");
         servicesBtn.setTextSize(14);
         servicesBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -398,23 +401,6 @@ public class MainActivity extends Activity {
         styleButton(servicesBtn, STYLE_NORMAL);
         pickRow.addView(servicesBtn, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        addButton("Запомнить набор и начать работу", STYLE_PRIMARY, v -> {
-            String now = Keeper.read(this);
-            if (now == null || now.trim().isEmpty()) {
-                toast("Сейчас не включено ни одной службы — сначала включи нужные");
-                return;
-            }
-            Keeper.prefs(this).edit()
-                    .putString(Keeper.P_BASE, Keeper.join(Keeper.split(now)))
-                    .putLong(Keeper.P_PAUSE_UNTIL, 0L)
-                    .apply();
-            saveActiveProfile();
-            Keeper.log(this, "запомнил " + Keeper.split(now).size() + " служб");
-            startService();
-            refreshStatus();
-            toast("Набор запомнен, работаю");
-        });
 
         addButton("Пауза (до выключения экрана)", STYLE_NORMAL, v -> {
             // Ten minutes at most, but ends as soon as the screen goes off: the user is done editing.
@@ -489,6 +475,23 @@ public class MainActivity extends Activity {
         twoCol.addView(servicesCard, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        addButton("Запомнить набор и начать работу", STYLE_PRIMARY, v -> {
+            String now = Keeper.read(this);
+            if (now == null || now.trim().isEmpty()) {
+                toast("Сейчас не включено ни одной службы — сначала включи нужные");
+                return;
+            }
+            Keeper.prefs(this).edit()
+                    .putString(Keeper.P_BASE, Keeper.join(Keeper.split(now)))
+                    .putLong(Keeper.P_PAUSE_UNTIL, 0L)
+                    .apply();
+            saveActiveProfile();
+            Keeper.log(this, "запомнил " + Keeper.split(now).size() + " служб");
+            startService();
+            refreshStatus();
+            toast("Набор запомнен, работаю");
+        });
+
         addSection("Уведомление");
 
         LinearLayout noteRow = new LinearLayout(this);
@@ -510,7 +513,8 @@ public class MainActivity extends Activity {
             }
             refreshStatus();
             toast(!saved ? "Не удалось сохранить выбор"
-                    : q ? "Уведомление выключено" : "Уведомление включено");
+                    : q ? "Уведомление скрыто — службы продолжают работать"
+                    : "Уведомление снова видно — службы работают");
         });
         LinearLayout.LayoutParams halfNote = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -523,61 +527,34 @@ public class MainActivity extends Activity {
         noteRow.addView(noteGear, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView noteAbout = new TextView(this);
-        noteAbout.setText("Слежение — foreground-служба, поэтому Android держит её с уведомлением. "
-                + "Значок прозрачный, звука нет. Скрыть уведомление можно шестерёнкой — слежение "
-                + "продолжит работать.");
-        noteAbout.setTextSize(12);
-        noteAbout.setTextColor(cMuted);
-        noteAbout.setPadding(0, sGap, 0, 0);
-        content.addView(noteAbout);
-
         addSection("Оформление");
-        LinearLayout split = new LinearLayout(this);
-        split.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
-        slp.topMargin = sGap;
-        content.addView(split, slp);
-
-        final float corner = dp(14);
-        TextView bgHalf = new TextView(this);
-        bgHalf.setText("Фон");
-        bgHalf.setTextSize(14);
-        bgHalf.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        bgHalf.setGravity(Gravity.CENTER);
-        bgHalf.setTextColor(cText);
-        android.graphics.drawable.GradientDrawable bgDraw = new android.graphics.drawable.GradientDrawable();
-        bgDraw.setColor(cPage);
-        bgDraw.setCornerRadii(new float[]{corner, corner, 0, 0, 0, 0, corner, corner});
-        bgDraw.setStroke(dp(1), cStroke);
-        bgHalf.setBackground(bgDraw);
-        bgHalf.setClickable(true);
-        bgHalf.setFocusable(true);
-        bgHalf.setContentDescription("Выбрать фон");
-        bgHalf.setOnClickListener(v -> chooseAppearance());
-        LinearLayout.LayoutParams bhlp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        bhlp.rightMargin = dp(2);
-        split.addView(bgHalf, bhlp);
-
-        TextView colorHalf = new TextView(this);
-        colorHalf.setText("Цвет");
-        colorHalf.setTextSize(14);
-        colorHalf.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        colorHalf.setGravity(Gravity.CENTER);
-        colorHalf.setTextColor(cAccentFg);
-        android.graphics.drawable.GradientDrawable cDraw = new android.graphics.drawable.GradientDrawable();
-        cDraw.setColor(cAccent);
-        cDraw.setCornerRadii(new float[]{0, 0, corner, corner, corner, corner, 0, 0});
-        cDraw.setStroke(dp(1), cStroke);
-        colorHalf.setBackground(cDraw);
-        colorHalf.setClickable(true);
-        colorHalf.setFocusable(true);
-        colorHalf.setContentDescription("Выбрать цвет");
-        colorHalf.setOnClickListener(v -> chooseAppearance());
-        split.addView(colorHalf, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        TextView themeButton = new TextView(this);
+        themeButton.setText("Фон и цвет");
+        themeButton.setTextSize(15);
+        themeButton.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        themeButton.setGravity(Gravity.CENTER);
+        themeButton.setMinHeight(dp(52));
+        themeButton.setPadding(dp(12), dp(12), dp(12), dp(12));
+        android.graphics.drawable.GradientDrawable themeDraw =
+                new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                        new int[]{cPage, cAccent});
+        themeDraw.setCornerRadius(dp(14));
+        themeDraw.setStroke(dp(1), cStroke);
+        themeButton.setBackground(themeDraw);
+        int mix = 0xFF000000
+                | ((((cPage >> 16) & 0xFF) + ((cAccent >> 16) & 0xFF)) / 2) << 16
+                | ((((cPage >> 8) & 0xFF) + ((cAccent >> 8) & 0xFF)) / 2) << 8
+                | (((cPage & 0xFF) + (cAccent & 0xFF)) / 2);
+        themeButton.setTextColor(onAccent(mix));
+        themeButton.setClickable(true);
+        themeButton.setFocusable(true);
+        themeButton.setContentDescription("Выбрать фон и цвет");
+        themeButton.setOnClickListener(v -> chooseAppearance());
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = sGap;
+        content.addView(themeButton, tlp);
 
         TextView profTitle = new TextView(this);
         profTitle.setText("Профили");
@@ -1605,6 +1582,11 @@ public class MainActivity extends Activity {
         }
         String base = Keeper.prefs(this).getString(Keeper.P_BASE, "");
         Set<String> chosen = Keeper.split(base);
+        if (servicesButton != null) {
+            servicesButton.setText(chosen.isEmpty()
+                    ? "Службы…"
+                    : "Службы… (" + chosen.size() + ")");
+        }
         Set<String> now = canonicalAll(Keeper.split(Keeper.read(this)));
         String key = base + "|" + Keeper.join(now);
         if (key.equals(lastServicesKey)) {
