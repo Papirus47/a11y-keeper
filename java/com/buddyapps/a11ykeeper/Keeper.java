@@ -20,6 +20,7 @@ final class Keeper {
     static final String P_RUNNING = "running";
     static final String P_PAUSE_UNTIL = "pause_until";
     static final String P_LOG = "log";
+    static final String P_LAST_TIMES = "last_restored";
     static final String P_QUIET = "quiet_note";
     static final String P_APPS = "apps";
     static final String P_THEME = "theme";
@@ -163,6 +164,49 @@ final class Keeper {
 
     static String logText(Context c) {
         return prefs(c).getString(P_LOG, "");
+    }
+
+    /** Remembers when a component was last put back, so its row can show the time. */
+    static void markRestored(Context c, String component) {
+        SharedPreferences p = prefs(c);
+        String old = p.getString(P_LAST_TIMES, "");
+        LinkedHashSet<String> lines = new LinkedHashSet<>();
+        lines.add(component + "\t" + System.currentTimeMillis());
+        if (old != null && !old.isEmpty()) {
+            for (String l : old.split("\n")) {
+                if (l.isEmpty() || lines.size() >= 200) {
+                    continue;
+                }
+                int tab = l.lastIndexOf('\t');
+                if (tab > 0 && l.substring(0, tab).equals(component)) {
+                    continue;
+                }
+                lines.add(l);
+            }
+        }
+        p.edit().putString(P_LAST_TIMES, String.join("\n", lines)).apply();
+    }
+
+    /** "HH:mm" of the last restore, or empty when it never happened. */
+    static String lastRestored(Context c, String component) {
+        String old = prefs(c).getString(P_LAST_TIMES, "");
+        if (old == null || old.isEmpty()) {
+            return "";
+        }
+        for (String l : old.split("\n")) {
+            int tab = l.lastIndexOf('\t');
+            if (tab <= 0 || !l.substring(0, tab).equals(component)) {
+                continue;
+            }
+            try {
+                long ms = Long.parseLong(l.substring(tab + 1));
+                return new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
+                        .format(new java.util.Date(ms));
+            } catch (Throwable ignored) {
+                return "";
+            }
+        }
+        return "";
     }
 
     /**

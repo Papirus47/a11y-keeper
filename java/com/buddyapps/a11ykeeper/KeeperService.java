@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -40,9 +41,24 @@ public class KeeperService extends Service {
             } catch (Throwable t) {
                 Keeper.log(KeeperService.this, "ошибка: " + t.getMessage());
             }
-            handler.postDelayed(this, PERIOD_MS);
+            handler.postDelayed(this, periodMs());
         }
     };
+
+    /** Checks often while the screen is on; backs off when it is off, to save battery. */
+    private long periodMs() {
+        return screenOn() ? 4000L : 20000L;
+    }
+
+    /** Whether the screen is on; false on any error, which keeps the slow, battery-friendly path. */
+    private boolean screenOn() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            return pm != null && pm.isInteractive();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -214,7 +230,12 @@ public class KeeperService extends Service {
     private void check() {
         long pausedUntil = Keeper.prefs(this).getLong(Keeper.P_PAUSE_UNTIL, 0L);
         if (pausedUntil > System.currentTimeMillis()) {
-            return;
+            if (screenOn()) {
+                return;
+            }
+            // The screen went off while paused: the user is done changing settings, so resume now.
+            Keeper.prefs(this).edit().putLong(Keeper.P_PAUSE_UNTIL, 0L).apply();
+            Keeper.log(this, "пауза окончена: экран выключен");
         }
         String base = Keeper.prefs(this).getString(Keeper.P_BASE, null);
         if (base == null || base.isEmpty()) {
@@ -237,6 +258,9 @@ public class KeeperService extends Service {
         merged.addAll(missing);
         String error = Keeper.write(this, Keeper.join(merged));
         if (error == null) {
+            for (String m : missing) {
+                Keeper.markRestored(this, m);
+            }
             StringBuilder names = new StringBuilder();
             for (String m : missing) {
                 if (names.length() > 0) {
