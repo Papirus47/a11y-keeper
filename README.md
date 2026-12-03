@@ -95,16 +95,34 @@ pm grant com.buddyapps.a11ykeeper android.permission.WRITE_SECURE_SETTINGS
 
 ## Сборка
 
-Проект собирается без Gradle, обычным `javac` + `aapt2` + `d8` + `apksigner`
-(см. `build-apk.sh` в скилле `android-app`). Результат — `build/app.apk`.
+Проект собирается без Gradle, обычным `javac` + `aapt2` + `d8` + `apksigner`.
+В репозитории есть готовый скрипт: `scripts/build-apk.sh .`, результат — `build/app.apk`.
+Ему нужен Android SDK (`ANDROID_HOME`) с платформой `android-36` и build-tools, плюс JDK 17.
 
 ```
+scripts/build-apk.sh .
+# или вручную:
 aapt2 compile --dir res -o build/res.zip   # если есть res/
 javac --release 8 -classpath $ANDROID_JAR -d build/classes java/**/*.java
 d8 --lib $ANDROID_JAR --output build/dex build/classes/**/*.class
 aapt2 link -o build/app.unsigned.apk -I $ANDROID_JAR --manifest AndroidManifest.xml ...
 apksigner sign --ks ... build/app.apk
 ```
+
+### Сборка на GitHub Actions
+
+`.github/workflows/build.yml` собирает APK на сервере GitHub — телефон и компьютер не нужны.
+Запуск: вкладка **Actions** → **APK** → **Run workflow**; готовый файл лежит в артефактах запуска.
+Если запушить тег `v1.54`, тот же workflow прикрепит APK к релизу через `GITHUB_TOKEN`
+(отдельное GitHub App для этого не нужно).
+
+Чтобы APK обновлялся поверх установленного (сохранились настройки), подпись должна совпадать,
+поэтому в секреты репозитория кладутся ключ и его пароль:
+
+* `ANDROID_KEYSTORE_B64` — содержимое `.jks` в base64 (`base64 -w0 apps.jks`);
+* `ANDROID_KS_PASSWORD` — пароль хранилища и ключа (псевдоним `apps`).
+
+Без этих секретов workflow соберёт `app-unsigned.apk` — поставить поверх старой версии его нельзя.
 
 ## Лицензия
 
