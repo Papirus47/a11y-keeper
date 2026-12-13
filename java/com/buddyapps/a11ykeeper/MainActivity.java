@@ -90,6 +90,8 @@ public class MainActivity extends Activity {
     private String lastNowKey;
     private android.widget.ScrollView scroll;
     private final TextView[] profileButtons = new TextView[4];
+    private final android.widget.ImageView[] avatarViews = new android.widget.ImageView[4];
+    private final TextView[] profileNameViews = new TextView[4];
     private TextView log;
     private boolean logCompact = true;
     private LinearLayout content;
@@ -99,6 +101,58 @@ public class MainActivity extends Activity {
     private String sStyle;
     private String sAccent;
     private String sIcons;
+
+    // --- 2.0: сворачиваемые блоки, капсула, избранное, адаптивная тема, ламинарная струя ---
+    private LinearLayout lookBlock;
+    private TextView lookChev;
+    private LinearLayout setBlock;
+    private TextView setChev;
+    private TextView saveProfileButton;
+    private TextView permStatusButton;
+    private TextView eyeButton;
+    private TextView favButton;
+    private TextView donateButton;
+    private LinearLayout capsuleBar;
+    private final java.util.HashMap<String, TextView> capsuleCounts = new java.util.HashMap<>();
+    private android.animation.ValueAnimator laminarAnim;
+    private android.hardware.SensorManager sensorMgr;
+    private android.hardware.SensorEventListener sensorListener;
+    /** Последнее показание датчика света, переживает перезапуск процесса. */
+    private static volatile float sLastLux = -1f;
+    /** Идентификаторы подсказок-облачков (тап по облачку закрывает навсегда). */
+    private static final String TIP_PROFILE_LONG = "profile_long";
+    private static final String TIP_FAV_STAR = "fav_star";
+    private static final String TIP_SAVE = "save_profile";
+
+    /** Эффективная тема для «адаптивной»: тёмная в ночные часы, иначе по датчику света. */
+    static boolean adaptiveDark(Context c) {
+        android.content.SharedPreferences p = Keeper.prefs(c);
+        int from = p.getInt(Keeper.P_NIGHT_FROM, -1);
+        int to = p.getInt(Keeper.P_NIGHT_TO, -1);
+        if (from >= 0 && to >= 0 && from != to) {
+            int h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+            boolean inNight = from < to ? (h >= from && h < to) : (h >= from || h < to);
+            if (inNight) {
+                return true;
+            }
+        }
+        Float lux = lastLux(c);
+        if (lux != null) {
+            return lux < p.getFloat(Keeper.P_ADAPTIVE_LUX, 30f);
+        }
+        return (c.getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** Последнее показание датчика света: из кэша процесса или из настроек. */
+    private static Float lastLux(Context c) {
+        if (sLastLux >= 0) {
+            return sLastLux;
+        }
+        float saved = Keeper.prefs(c).getFloat("adaptive_last_lux", -1f);
+        return saved >= 0 ? saved : null;
+    }
 
     private boolean night;
     private int cPage;
@@ -123,14 +177,14 @@ public class MainActivity extends Activity {
 
     /** Background schemes of the whole screen. */
     private static final String[] THEMES = {
-            "system", "light", "dark", "amoled"};
+            "system", "light", "dark", "amoled", "adaptive"};
     private static final String[] THEME_NAMES = {
-            "Как в системе", "Светлая", "Тёмная", "Чёрная (AMOLED)"};
+            "Как в системе", "Светлая", "Тёмная", "Чёрная (AMOLED)", "Адаптивная (по свету)"};
     /** Independent style layer applied over the background. */
     private static final String[] STYLES = {
-            "solid", "glass", "frost", "neon"};
+            "solid", "glass", "frost", "neon", "laminar"};
     private static final String[] STYLE_NAMES = {
-            "Плотный", "Жидкое стекло", "Замороженное стекло", "Неон"};
+            "Плотный", "Жидкое стекло", "Замороженное стекло", "Неон", "Ламинарная струя"};
     // единая сетка отступов (размер в пикселях, высчитывается в applyPalette)
     private int sGap;      // между элементами
     private int sCardPad;  // по горизонтали внутри карточки
@@ -152,6 +206,11 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         applyLauncherIcon();
+        // Первый запуск: экран ознакомления поверх (потом — только из FAQ).
+        if (!Keeper.prefs(this).getBoolean(Keeper.P_ONBOARD_DONE, false)
+                && savedInstanceState == null) {
+            startActivity(new Intent(this, OnboardingActivity.class));
+        }
         sTheme = Keeper.prefs(this).getString(Keeper.P_THEME, "system");
         sStyle = Keeper.prefs(this).getString(Keeper.P_STYLE, "");
         // Migration: older versions stored the glass finishes as themes.
@@ -197,6 +256,16 @@ public class MainActivity extends Activity {
         frame.setBackgroundColor(cPage);
         decorateBackground(frame);
         applyStatusBarIcons();
+
+        // Свёрнутый режим: панель-капсула вместо всего экрана настройки.
+        if (Keeper.prefs(this).getBoolean(Keeper.P_CAPSULE, false)) {
+            buildCapsule(frame);
+            if (savedInstanceState == null
+                    && Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false)) {
+                startService();
+            }
+            return;
+        }
 
         TextView title = new TextView(this);
         title.setText("A11y Keeper");
@@ -398,44 +467,10 @@ public class MainActivity extends Activity {
         chev.setOnClickListener(v -> introHead.performClick());
         pageMain.addView(introBody);
 
+        // Блок «Приложения / Службы / Специальные возможности» (сворачиваемый, п.3 макета).
+        buildSetBlock();
+
         addSection("Отслеживание");
-
-        LinearLayout pickRow = new LinearLayout(this);
-        pickRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pickLp.topMargin = sGap;
-        pickRow.setLayoutParams(pickLp);
-        appsButton = new TextView(this);
-        appsButton.setText("Приложения…");
-        appsButton.setTextSize(14);
-        appsButton.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        appsButton.setGravity(Gravity.CENTER);
-        appsButton.setMinHeight(dp(48));
-        appsButton.setPadding(dp(10), dp(10), dp(10), dp(10));
-        appsButton.setClickable(true);
-        appsButton.setFocusable(true);
-        appsButton.setOnClickListener(v -> chooseApps());
-        styleButton(appsButton, STYLE_NORMAL);
-        LinearLayout.LayoutParams halfLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        halfLp.rightMargin = sGap;
-        pickRow.addView(appsButton, halfLp);
-
-        TextView servicesBtn = new TextView(this);
-        servicesButton = servicesBtn;
-        servicesBtn.setText("Службы…");
-        servicesBtn.setTextSize(14);
-        servicesBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        servicesBtn.setGravity(Gravity.CENTER);
-        servicesBtn.setMinHeight(dp(48));
-        servicesBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
-        servicesBtn.setClickable(true);
-        servicesBtn.setFocusable(true);
-        servicesBtn.setOnClickListener(v -> chooseServices());
-        styleButton(servicesBtn, STYLE_NORMAL);
-        pickRow.addView(servicesBtn, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         addButton("Пауза (до выключения экрана)", STYLE_NORMAL, v -> {
             // Ten minutes at most, but ends as soon as the screen goes off: the user is done editing.
@@ -462,69 +497,6 @@ public class MainActivity extends Activity {
                 }
             }
             refreshStatus();
-        });
-
-        final TextView appsTitle = new TextView(this);
-        appsTitle.setText("Приложения и службы");
-        appsTitle.setTextSize(13);
-        appsTitle.setTextColor(cMuted);
-        appsTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        appsTitle.setPadding(0, sSectionTop, 0, dp(4));
-        final TextView appsHint = new TextView(this);
-        appsHint.setText("Нажми «Приложения…» или «Службы…», чтобы выбрать. Ниже — то, что уже "
-                + "добавили: слева приложения, справа службы. Нажми на строку — откроются настройки "
-                + "или полное имя.");
-        appsHint.setTextSize(12);
-        appsHint.setTextColor(cMuted);
-        appsHint.setPadding(0, dp(2), 0, dp(4));
-        final boolean hintOpen = Keeper.prefs(this).getBoolean("apps_hint_open", false);
-        appsHint.setVisibility(hintOpen ? View.VISIBLE : View.GONE);
-        appsTitle.setClickable(true);
-        appsTitle.setFocusable(true);
-        appsTitle.setContentDescription("Приложения и службы. Нажми для подсказки");
-        appsTitle.setOnClickListener(v -> {
-            boolean open = appsHint.getVisibility() != View.VISIBLE;
-            appsHint.setVisibility(open ? View.VISIBLE : View.GONE);
-            Keeper.prefs(this).edit().putBoolean("apps_hint_open", open).apply();
-        });
-        pageMain.addView(appsTitle);
-        pageMain.addView(appsHint);
-        pageMain.addView(pickRow);
-
-        LinearLayout twoCol = new LinearLayout(this);
-        twoCol.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams tclp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tclp.topMargin = dp(2);
-        pageMain.addView(twoCol, tclp);
-
-        appsCard = new LinearLayout(this);
-        appsCard.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        acLp.rightMargin = sGap;
-        twoCol.addView(appsCard, acLp);
-
-        servicesCard = new LinearLayout(this);
-        servicesCard.setOrientation(LinearLayout.VERTICAL);
-        twoCol.addView(servicesCard, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        addButton("Запомнить набор и начать работу", STYLE_PRIMARY, v -> {
-            String now = Keeper.read(this);
-            if (now == null || now.trim().isEmpty()) {
-                toast("Сейчас не включено ни одной службы — сначала включи нужные");
-                return;
-            }
-            Keeper.prefs(this).edit()
-                    .putString(Keeper.P_BASE, Keeper.join(Keeper.split(now)))
-                    .putLong(Keeper.P_PAUSE_UNTIL, 0L)
-                    .apply();
-            saveActiveProfile();
-            Keeper.log(this, "запомнил " + Keeper.split(now).size() + " служб");
-            startService();
-            refreshStatus();
-            toast("Набор запомнен, работаю");
         });
 
         addSection("Уведомление");
@@ -575,105 +547,6 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         noteRow.addView(soundButton, sbLp);
-
-        addSection("Оформление");
-        TextView themeButton = new TextView(this);
-        themeButton.setText("Оформление");
-        themeButton.setTextSize(15);
-        themeButton.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        themeButton.setGravity(Gravity.CENTER);
-        themeButton.setMinHeight(dp(52));
-        themeButton.setPadding(dp(12), dp(12), dp(12), dp(12));
-        android.graphics.drawable.GradientDrawable themeDraw =
-                new android.graphics.drawable.GradientDrawable(
-                        android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                        new int[]{cPage, cAccent});
-        themeDraw.setCornerRadius(dp(14));
-        themeDraw.setStroke(dp(1), cStroke);
-        themeButton.setBackground(themeDraw);
-        int mix = 0xFF000000
-                | ((((cPage >> 16) & 0xFF) + ((cAccent >> 16) & 0xFF)) / 2) << 16
-                | ((((cPage >> 8) & 0xFF) + ((cAccent >> 8) & 0xFF)) / 2) << 8
-                | (((cPage & 0xFF) + (cAccent & 0xFF)) / 2);
-        themeButton.setTextColor(onAccent(mix));
-        themeButton.setClickable(true);
-        themeButton.setFocusable(true);
-        themeButton.setContentDescription("Оформление: фон, стиль, цвет");
-        themeButton.setOnClickListener(v -> chooseAppearance());
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = sGap;
-        pageMain.addView(themeButton, tlp);
-
-        buildIconPicker();
-
-        TextView profTitle = new TextView(this);
-        profTitle.setText("Профили");
-        profTitle.setTextSize(13);
-        profTitle.setTextColor(cMuted);
-        profTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        profTitle.setGravity(Gravity.CENTER);
-        profTitle.setPadding(0, sSectionTop, 0, dp(4));
-        profTitle.setClickable(true);
-        profTitle.setFocusable(true);
-        profTitle.setContentDescription("Профили. Нажми для подсказки");
-        profTitle.setOnClickListener(v -> toast(sectionHelp("Профили")));
-        pageMain.addView(profTitle, 0);
-        boolean profOpen = Keeper.prefs(this).getBoolean("prof_hint_open", false);
-        final TextView profHint = new TextView(this);
-        profHint.setText("Нажмите профиль — он выберется и запомнит текущие настройки. Дальше всё, что "
-                + "меняете (тема, цвет, уведомления, набор служб), сохраняется в нём само. "
-                + "Другой профиль — другие настройки. Долгое нажатие — перезаписать или очистить.");
-        profHint.setTextSize(12);
-        profHint.setTextColor(cMuted);
-        profHint.setPadding(0, dp(4), 0, 0);
-        profHint.setVisibility(profOpen ? View.VISIBLE : View.GONE);
-        final TextView profToggle = new TextView(this);
-        profToggle.setText(profOpen ? "Подсказка ▾" : "Подсказка ▸");
-        profToggle.setTextSize(12);
-        profToggle.setTextColor(cMuted);
-        profToggle.setGravity(Gravity.CENTER);
-        profToggle.setPadding(0, dp(8), 0, 0);
-        profToggle.setClickable(true);
-        profToggle.setFocusable(true);
-        profToggle.setOnClickListener(v -> {
-            boolean open = profHint.getVisibility() != View.VISIBLE;
-            profHint.setVisibility(open ? View.VISIBLE : View.GONE);
-            profToggle.setText(open ? "Подсказка ▾" : "Подсказка ▸");
-            Keeper.prefs(this).edit().putBoolean("prof_hint_open", open).apply();
-            refreshStatus();
-        });
-        LinearLayout profileRow = new LinearLayout(this);
-        profileRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        prlp.topMargin = dp(2);
-        pageMain.addView(profileRow, 1, prlp);
-        for (int i = 1; i <= 3; i++) {
-            final int n = i;
-            TextView b = new TextView(this);
-            b.setText("Профиль " + n);
-            b.setTextSize(15);
-            b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            b.setGravity(Gravity.CENTER);
-            b.setMinHeight(dp(48));
-            b.setPadding(dp(4), dp(12), dp(4), dp(12));
-            b.setClickable(true);
-            b.setFocusable(true);
-            b.setOnClickListener(v -> openProfile(n));
-            b.setOnLongClickListener(v -> {
-                profileMenu(n);
-                return true;
-            });
-            styleButton(b, STYLE_NORMAL);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.rightMargin = i < 3 ? sGap : 0;
-            profileRow.addView(b, lp);
-            profileButtons[i] = b;
-        }
-        pageMain.addView(profToggle, 2);
-        pageMain.addView(profHint, 3);
 
         addSection("Сейчас и журнал");
 
@@ -736,7 +609,14 @@ public class MainActivity extends Activity {
         // «Остановить слежение» moves to the very bottom: it is used rarely and must not sit
         // next to the everyday controls.
         pageMain.removeView(runButton);
+
+        // П.4 макета: «Сохранить. Профиль N» сворачивает весь экран в панель-капсулу.
+        saveProfileButton = addButton("Сохранить. Профиль " + bottomProfileName(), STYLE_PRIMARY,
+                v -> saveAndCollapse());
+        pageMain.addView(saveProfileButton);
+
         pageMain.addView(runButton);
+        buildBottomBar();
 
         // A recreation (theme, accent, profile) must not poke the service; only a fresh launch
         // after the app was killed needs it back.
@@ -769,17 +649,105 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        if (requestCode >= 500 && requestCode < 510) {
+            handleSoundPicked(requestCode - 500, uri);
+        } else if (requestCode >= 400 && requestCode < 410) {
+            handleAvatarPicked(requestCode - 400, uri);
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         refreshStatus();
         ui.removeCallbacks(refresh);
         ui.postDelayed(refresh, 2000);
+        registerLightSensor();
     }
 
     @Override
     protected void onPause() {
         ui.removeCallbacks(refresh);
+        stopLaminar();
+        unregisterLightSensor();
         super.onPause();
+    }
+
+    /** Адаптивная тема: слушаем датчик света, только когда она выбрана и экран включён. */
+    private void registerLightSensor() {
+        if (!"adaptive".equals(sTheme) || sensorMgr != null) {
+            return;
+        }
+        try {
+            sensorMgr = (android.hardware.SensorManager) getSystemService(Context.SENSOR_SERVICE);
+            android.hardware.Sensor light = sensorMgr == null ? null
+                    : sensorMgr.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT);
+            if (light == null) {
+                sensorMgr = null;
+                return;
+            }
+            sensorListener = new android.hardware.SensorEventListener() {
+                @Override
+                public void onSensorChanged(android.hardware.SensorEvent event) {
+                    if (event == null || event.values == null || event.values.length == 0) {
+                        return;
+                    }
+                    float lux = event.values[0];
+                    sLastLux = lux;
+                    Keeper.prefs(MainActivity.this).edit()
+                            .putFloat("adaptive_last_lux", lux).apply();
+                    if (!screenOnNow()) {
+                        // Работает только при включённом экране (иначе зря тратим батарею).
+                        return;
+                    }
+                    boolean dark = adaptiveDark(MainActivity.this);
+                    boolean was = Keeper.prefs(MainActivity.this)
+                            .getBoolean("adaptive_dark_now", dark);
+                    if (dark != was) {
+                        Keeper.prefs(MainActivity.this).edit()
+                                .putBoolean("adaptive_dark_now", dark).apply();
+                        Keeper.log(MainActivity.this, "адаптивная тема: "
+                                + (dark ? "тёмная" : "светлая") + " (" + (int) lux + " люкс)");
+                        recreate();
+                    }
+                }
+
+                @Override
+                public void onAccuracyChanged(android.hardware.Sensor sensor, int accuracy) {
+                }
+            };
+            sensorMgr.registerListener(sensorListener, light,
+                    android.hardware.SensorManager.SENSOR_DELAY_NORMAL);
+        } catch (Throwable t) {
+            sensorMgr = null;
+            sensorListener = null;
+        }
+    }
+
+    private void unregisterLightSensor() {
+        try {
+            if (sensorMgr != null && sensorListener != null) {
+                sensorMgr.unregisterListener(sensorListener);
+            }
+        } catch (Throwable ignored) {
+        }
+        sensorMgr = null;
+        sensorListener = null;
+    }
+
+    private boolean screenOnNow() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            return pm != null && pm.isInteractive();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** Draws the screen under the status bar, so its icons must follow the current theme. */
@@ -1024,7 +992,7 @@ public class MainActivity extends Activity {
      * One button showing the chosen launcher icon; tapping it opens a list of all ten,
      * where the user picks another one.
      */
-    private void buildIconPicker() {
+    private void buildIconPicker(LinearLayout parent) {
         TextView head = new TextView(this);
         head.setText("Иконки");
         head.setTextAppearance(this, R.style.TextAppearance_A11yKeeper_Section);
@@ -1035,7 +1003,7 @@ public class MainActivity extends Activity {
         head.setContentDescription("Иконки. Нажми для подсказки");
         head.setOnClickListener(v -> toast("Нажми на кнопку и выбери значок — он появится "
                 + "в лаунчере. После обновления приложения значок остаётся."));
-        pageMain.addView(head);
+        parent.addView(head);
 
         int saved;
         try {
@@ -1070,7 +1038,7 @@ public class MainActivity extends Activity {
         button.setOnClickListener(v -> chooseLauncherIcon());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pageMain.addView(button, blp);
+        parent.addView(button, blp);
     }
 
     /** The list of all ten launcher icons; the chosen one is marked. */
@@ -1184,6 +1152,9 @@ public class MainActivity extends Activity {
 
     /** The «Проверка» line: the current poll intervals, in seconds. */
     private void updateRateHint(TextView rateHint) {
+        if (rateHint == null) {
+            return;
+        }
         long on = Keeper.rateOn(this) / 1000L;
         long off = Keeper.rateOff(this) / 1000L;
         rateHint.setText("Проверка: каждые " + on + " с при включённом экране, "
@@ -1692,7 +1663,7 @@ public class MainActivity extends Activity {
         LinearLayout backgrounds = new LinearLayout(this);
         backgrounds.setOrientation(LinearLayout.VERTICAL);
 
-        // Block 1: the background, one of four.
+        // Block 1: the background, one of five.
         TextView bgHead = blockHead("ФОН", 0);
         backgrounds.addView(bgHead);
         for (int i = 0; i < THEMES.length; i++) {
@@ -1733,7 +1704,15 @@ public class MainActivity extends Activity {
             backgrounds.addView(row);
         }
 
-        // Block 2: the style layer, one of four (glass finishes and the neon press effect).
+        TextView adaptHint = new TextView(this);
+        adaptHint.setText("«Адаптивная» переключает светлую и тёмную по датчику освещённости. "
+                + "Порог (люкс) и ночные часы — в Настройках (нижняя строка экрана).");
+        adaptHint.setTextSize(11);
+        adaptHint.setTextColor(cMuted);
+        adaptHint.setPadding(dp(10), dp(6), dp(4), 0);
+        backgrounds.addView(adaptHint);
+
+        // Block 2: the style layer (glass finishes, neon press and the laminar flow).
         backgrounds.addView(blockHead("СТИЛИ", dp(14)));
         for (int i = 0; i < STYLES.length; i++) {
             final int which = i;
@@ -1836,38 +1815,6 @@ public class MainActivity extends Activity {
         root.addView(backgrounds, colLp);
         root.addView(colors, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        // Profiles moved into this dialog: three buttons, each with a summary of what it holds.
-        colors.addView(blockHead("ПРОФИЛИ", dp(14)));
-        int activeProfile = Keeper.prefs(this).getInt(Keeper.P_ACTIVE_PROFILE, 0);
-        for (int i = 1; i <= 3; i++) {
-            final int n = i;
-            boolean selected = n == activeProfile;
-            TextView row = new TextView(this);
-            row.setText((selected ? "✓ " : "") + "Профиль " + n);
-            row.setTextSize(13);
-            row.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            row.setTextColor(selected ? cAccentFg : cText);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setMinHeight(dp(40));
-            row.setPadding(dp(10), dp(6), dp(10), dp(6));
-            row.setClickable(true);
-            row.setFocusable(true);
-            if (selected) {
-                row.setBackground(rounded(cAccent, dp(10), 0));
-            } else {
-                row.setBackground(ripple(cCard, dp(10), cStroke,
-                        night ? 0x22FFFFFF : 0x11000000));
-            }
-            row.setOnClickListener(v -> {
-                toast(profileSummary(n), true);
-                if (holder[0] != null) {
-                    holder[0].dismiss();
-                }
-                openProfile(n);
-            });
-            colors.addView(row);
-        }
 
         android.widget.ScrollView box = new android.widget.ScrollView(this);
         box.addView(root);
@@ -2687,12 +2634,39 @@ public class MainActivity extends Activity {
 
         String text = Keeper.logText(this);
         String shown = text.isEmpty() ? "Событий пока нет." : text;
-        if (!shown.equals(lastLogText)) {
+        if (log != null && !shown.equals(lastLogText)) {
             lastLogText = shown;
             log.setText(shown);
             log.setAlpha(0f);
             log.animate().alpha(1f).setDuration(220).start();
         }
+
+        // Нижняя строка (стр. 3 макета): статус разрешения, глаз, звезда, «Сохранить».
+        boolean permNow = Keeper.hasPermission(this);
+        if (permStatusButton != null) {
+            String want = permNow ? "Разрешение ✓" : "Разрешение ✗";
+            if (!want.contentEquals(permStatusButton.getText())) {
+                permStatusButton.setText(want);
+            }
+            permStatusButton.setTextColor(permNow ? cGood : cBad);
+        }
+        if (eyeButton != null) {
+            boolean runningNow = Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false);
+            String want = runningNow ? "Глаз: вкл" : "Глаз: выкл";
+            if (!want.contentEquals(eyeButton.getText())) {
+                eyeButton.setText(want);
+                eyeButton.setTextColor(runningNow ? cGood : cText);
+            }
+        }
+        if (saveProfileButton != null) {
+            String want = "Сохранить. " + bottomProfileName();
+            if (!want.contentEquals(saveProfileButton.getText())) {
+                saveProfileButton.setText(want);
+            }
+        }
+        refreshProfileAvatars();
+        refreshCapsule();
+
         rebuildApps();
         rebuildServices();
     }
@@ -2746,7 +2720,11 @@ public class MainActivity extends Activity {
     private void applyPalette() {
         String t = sTheme == null ? "system" : sTheme;
         String style = sStyle == null ? "solid" : sStyle;
-        if ("dark".equals(t) || "amoled".equals(t) || "glass".equals(style)) {
+        if ("adaptive".equals(t)) {
+            t = adaptiveDark(this) ? "dark" : "light";
+        }
+        if ("dark".equals(t) || "amoled".equals(t) || "glass".equals(style)
+                || "laminar".equals(style)) {
             night = true;
         } else if ("light".equals(t) || "frost".equals(style)) {
             night = false;
@@ -2781,6 +2759,16 @@ public class MainActivity extends Activity {
             cMuted = 0xD9FFFFFF;
             cStroke = 0x80FFFFFF;
             cCodeBg = 0x33FFFFFF;
+            cGood = 0xFF6EE7B7;
+            cBad = 0xFFFF8A80;
+        } else if ("laminar".equals(style)) {
+            // Ламинарная струя: та же тёмная палитра, что у стекла, но фон анимирован.
+            cPage = 0xFF0B1020;
+            cCard = 0x4DFFFFFF;
+            cText = 0xFFFFFFFF;
+            cMuted = 0xD9FFFFFF;
+            cStroke = 0x73FFFFFF;
+            cCodeBg = 0x2EFFFFFF;
             cGood = 0xFF6EE7B7;
             cBad = 0xFFFF8A80;
         } else if ("frost".equals(style)) {
@@ -2834,6 +2822,10 @@ public class MainActivity extends Activity {
      * Every view here is decorative and never takes touches.
      */
     private void decorateBackground(android.widget.FrameLayout frame) {
+        if ("laminar".equals(sStyle)) {
+            startLaminar(frame);
+            return;
+        }
         if (!isGlass()) {
             return;
         }
@@ -2877,6 +2869,53 @@ public class MainActivity extends Activity {
         lp.leftMargin = x;
         lp.topMargin = y;
         parent.addView(v, lp);
+    }
+
+    /**
+     * «Ламинарная струя»: переливающийся градиент, цвета слегка «дышат».
+     * Один ValueAnimator на 9 секунд с реверсом — экономно к батарее; гасится в onPause.
+     */
+    private void startLaminar(android.widget.FrameLayout frame) {
+        final android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                        laminarColors(0f));
+        bg.setCornerRadius(0);
+        frame.setBackground(bg);
+        stopLaminar();
+        laminarAnim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        laminarAnim.setDuration(9000L);
+        laminarAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        laminarAnim.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        laminarAnim.setInterpolator(new android.view.animation.LinearInterpolator());
+        laminarAnim.addUpdateListener(anim ->
+                bg.setColors(laminarColors((Float) anim.getAnimatedValue())));
+        laminarAnim.start();
+    }
+
+    private void stopLaminar() {
+        if (laminarAnim != null) {
+            laminarAnim.cancel();
+            laminarAnim = null;
+        }
+    }
+
+    /** Четыре остановки градиента, каждая мягко уходит к акценту со своей фазой. */
+    private int[] laminarColors(float phase) {
+        double w = Math.PI * 2 * phase;
+        return new int[]{
+                mixToAccent(cPage, 0.10 + 0.10 * Math.sin(w)),
+                mixToAccent(cPage, 0.16 + 0.12 * Math.sin(w + 2.1)),
+                mixToAccent(cPage, 0.12 + 0.10 * Math.sin(w + 4.2)),
+                cPage};
+    }
+
+    private int mixToAccent(int base, double k) {
+        k = Math.max(0, Math.min(1, k));
+        int r = (int) (((base >> 16) & 0xFF) * (1 - k) + ((cAccent >> 16) & 0xFF) * k);
+        int g = (int) (((base >> 8) & 0xFF) * (1 - k) + ((cAccent >> 8) & 0xFF) * k);
+        int b = (int) ((base & 0xFF) * (1 - k) + (cAccent & 0xFF) * k);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 
     private void addSection(String title) {
@@ -3192,6 +3231,1504 @@ public class MainActivity extends Activity {
                 + ", стиль " + style + ", цвет " + accentName(parts[2])
                 + ", уведомления " + ("1".equals(parts[1]) ? "тихо" : "видно")
                 + ", служб " + base.size();
+    }
+
+    // ==================== 2.0: профили-аватары, блоки, капсула, звуки ====================
+
+    /** Тексты подсказок-облачков; просмотр повторно — в FAQ и Настройках. */
+    private static final String[][] TIPS = {
+            {TIP_PROFILE_LONG, "Профиль: долгое нажатие",
+                    "Зажми кружок профиля: выбор аватарки (10 встроенных или своя картинка), "
+                            + "переименование, перезапись и очистка."},
+            {TIP_FAV_STAR, "Избранное (звезда)",
+                    "Долгое нажатие на приложение в списке добавляет его в избранное "
+                            + "(или убирает). Звезда в капсуле открывает быстрый запуск."},
+            {TIP_SAVE, "Сохранить. Профиль N",
+                    "Кнопка «Сохранить. Профиль N» записывает все настройки в активный профиль "
+                            + "и сворачивает экран в панель-капсулу у края."},
+            {"capsule_side", "Сторона капсулы",
+                    "Кнопка «↔» на капсуле переключает сторону: справа (под правую руку) "
+                            + "или слева (левша)."},
+    };
+
+    /** П.1 макета: три круглых аватара сверху; активный отмечен галочкой и обводкой. */
+    private void buildProfileAvatars() {
+        TextView profTitle = new TextView(this);
+        profTitle.setText("Профили");
+        profTitle.setTextAppearance(this, R.style.TextAppearance_A11yKeeper_Section);
+        profTitle.setTextColor(cMuted);
+        profTitle.setPadding(0, sSectionTop, 0, dp(4));
+        profTitle.setClickable(true);
+        profTitle.setFocusable(true);
+        profTitle.setContentDescription("Профили. Нажми для подсказки");
+        profTitle.setOnClickListener(v -> toast(sectionHelp("Профили")));
+        pageMain.addView(profTitle);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(2);
+        pageMain.addView(row, rlp);
+        for (int i = 1; i <= 3; i++) {
+            final int n = i;
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER);
+            cell.setClickable(true);
+            cell.setFocusable(true);
+            cell.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+            final android.widget.ImageView av = new android.widget.ImageView(this);
+            av.setImageDrawable(avatarDrawable(n));
+            av.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            av.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, android.graphics.Outline outline) {
+                    outline.setOval(0, 0, view.getWidth(), view.getHeight());
+                }
+            });
+            av.setClipToOutline(true);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(56), dp(56));
+            row.addView(cell, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            cell.addView(av, alp);
+            TextView name = new TextView(this);
+            name.setTextSize(11);
+            name.setTextColor(cText);
+            name.setGravity(Gravity.CENTER);
+            name.setMaxLines(2);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            name.setPadding(0, dp(4), 0, 0);
+            cell.addView(name, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            av.setClickable(true);
+            av.setFocusable(true);
+            cell.setOnClickListener(v -> openProfile(n));
+            cell.setOnLongClickListener(v -> {
+                // Подсказка-облачко ПЕРЕД скрытым действием; на второй раз — меню.
+                if (!Keeper.tipSeen(this, TIP_PROFILE_LONG)) {
+                    ComicTip.maybe(this, cell, TIP_PROFILE_LONG, TIPS[0][2]);
+                    return true;
+                }
+                profileMenu2(n);
+                return true;
+            });
+            avatarViews[n] = av;
+            profileNameViews[n] = name;
+        }
+        refreshProfileAvatars();
+    }
+
+    private void refreshProfileAvatars() {
+        int active = Keeper.prefs(this).getInt(Keeper.P_ACTIVE_PROFILE, 0);
+        for (int i = 1; i <= 3; i++) {
+            android.widget.ImageView av = avatarViews[i];
+            TextView name = profileNameViews[i];
+            if (av == null || name == null) {
+                continue;
+            }
+            av.setImageDrawable(avatarDrawable(i));
+            av.setBackground(circle(i == active ? cAccent : cStroke));
+            av.setPadding(dp(i == active ? 3 : 1), dp(i == active ? 3 : 1),
+                    dp(i == active ? 3 : 1), dp(i == active ? 3 : 1));
+            String label = (i == active ? "✓ " : "") + Keeper.profileName(this, i);
+            if (!label.contentEquals(name.getText())) {
+                name.setText(label);
+            }
+        }
+    }
+
+    /** Аватар профиля: одна из 10 встроенных картинок или своя (видна только внутри приложения). */
+    private android.graphics.drawable.Drawable avatarDrawable(int n) {
+        String pref = Keeper.prefs(this).getString(Keeper.P_AVATAR_PREFIX + n,
+                String.valueOf(n));
+        if ("custom".equals(pref)) {
+            String path = Keeper.prefs(this).getString(Keeper.P_AVATAR_FILE_PREFIX + n, null);
+            android.graphics.Bitmap bm = path == null ? null : decodeSampled(path, dp(128));
+            if (bm != null) {
+                return new android.graphics.drawable.BitmapDrawable(getResources(), bm);
+            }
+        }
+        try {
+            int idx = Integer.parseInt(pref);
+            if (idx >= 1 && idx <= 10) {
+                return getDrawable(getResources().getIdentifier(
+                        "avatar_" + idx, "drawable", getPackageName()));
+            }
+        } catch (Throwable ignored) {
+        }
+        return getDrawable(R.drawable.avatar_1);
+    }
+
+    /** Долгое нажатие на профиль: аватар, имя, перезапись, очистка. */
+    private void profileMenu2(final int n) {
+        final String[] items = {"Аватар…", "Переименовать…",
+                "Перезаписать текущими настройками", "Очистить профиль"};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(Keeper.profileName(this, n))
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        chooseAvatar(n);
+                    } else if (which == 1) {
+                        renameProfile(n);
+                    } else if (which == 2) {
+                        Keeper.prefs(this).edit()
+                                .putString(Keeper.profileKey(n), currentProfile())
+                                .putInt(Keeper.P_ACTIVE_PROFILE, n)
+                                .apply();
+                        Keeper.log(this, "профиль " + n + ": перезаписан текущими настройками");
+                        refreshProfileAvatars();
+                        toast("Профиль " + n + " обновлён");
+                    } else {
+                        int active = Keeper.prefs(this).getInt(Keeper.P_ACTIVE_PROFILE, 0);
+                        android.content.SharedPreferences.Editor e = Keeper.prefs(this).edit()
+                                .remove(Keeper.profileKey(n));
+                        if (active == n) {
+                            e.remove(Keeper.P_ACTIVE_PROFILE);
+                        }
+                        e.apply();
+                        Keeper.log(this, "профиль " + n + ": очищен");
+                        refreshProfileAvatars();
+                        toast("Профиль " + n + " очищен");
+                    }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    /** Выбор аватара: 10 встроенных минималистичных или загрузка своей картинки. */
+    private void chooseAvatar(final int n) {
+        ScrollView scrollBox = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(12);
+        box.setPadding(pad, dp(6), pad, dp(6));
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.HORIZONTAL);
+        box.addView(grid);
+        String current = Keeper.prefs(this).getString(Keeper.P_AVATAR_PREFIX + n,
+                String.valueOf(n));
+        for (int i = 1; i <= 10; i++) {
+            final int idx = i;
+            android.widget.ImageView cell = new android.widget.ImageView(this);
+            cell.setImageDrawable(getDrawable(
+                    getResources().getIdentifier("avatar_" + i, "drawable", getPackageName())));
+            cell.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            cell.setPadding(dp(2), dp(2), dp(2), dp(2));
+            boolean selected = String.valueOf(i).equals(current);
+            cell.setBackground(circle(selected ? cAccent : 0x00000000));
+            cell.setClickable(true);
+            cell.setFocusable(true);
+            cell.setContentDescription("Аватар " + i);
+            cell.setOnClickListener(v -> {
+                Keeper.prefs(this).edit()
+                        .putString(Keeper.P_AVATAR_PREFIX + n, String.valueOf(idx))
+                        .apply();
+                Keeper.log(this, Keeper.profileName(this, n) + ": аватар " + idx);
+                refreshProfileAvatars();
+                if (dialogHolder != null) {
+                    dialogHolder.dismiss();
+                }
+            });
+            grid.addView(cell, new LinearLayout.LayoutParams(0, dp(56), 1f));
+        }
+        TextView own = new TextView(this);
+        own.setText("Загрузить свою картинку…");
+        own.setTextSize(14);
+        own.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        own.setGravity(Gravity.CENTER);
+        own.setMinHeight(dp(44));
+        own.setTextColor(cAccentFg);
+        own.setBackground(rounded(cAccent, dp(12), 0));
+        own.setClickable(true);
+        own.setFocusable(true);
+        own.setOnClickListener(v -> {
+            try {
+                startActivityForResult(Intent.createChooser(
+                        new Intent(Intent.ACTION_GET_CONTENT)
+                                .setType("image/*")
+                                .addCategory(Intent.CATEGORY_OPENABLE), "Своя картинка"),
+                        400 + n);
+                if (dialogHolder != null) {
+                    dialogHolder.dismiss();
+                }
+            } catch (Throwable t) {
+                toast("Не получилось открыть выбор файла");
+            }
+        });
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        olp.topMargin = dp(10);
+        box.addView(own, olp);
+        scrollBox.addView(box);
+        dialogHolder = new android.app.AlertDialog.Builder(this)
+                .setTitle("Аватар: " + Keeper.profileName(this, n))
+                .setView(scrollBox)
+                .setNegativeButton("Готово", null)
+                .create();
+        dialogHolder.show();
+    }
+
+    private android.app.AlertDialog dialogHolder;
+
+    private void renameProfile(final int n) {
+        final android.widget.EditText edit = new android.widget.EditText(this);
+        edit.setSingleLine(true);
+        edit.setText(Keeper.prefs(this).getString(Keeper.P_NAME_PREFIX + n, ""));
+        edit.setHint("Профиль " + n);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Имя профиля")
+                .setView(edit)
+                .setPositiveButton("Сохранить", (d, which) -> {
+                    String v = edit.getText().toString().trim();
+                    if (v.isEmpty()) {
+                        Keeper.prefs(this).edit().remove(Keeper.P_NAME_PREFIX + n).apply();
+                    } else {
+                        Keeper.prefs(this).edit().putString(Keeper.P_NAME_PREFIX + n, v).apply();
+                    }
+                    Keeper.log(this, "профиль " + n + ": переименован");
+                    refreshProfileAvatars();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    /** Своя картинка профиля: копия живёт в приватной папке приложения. */
+    private void handleAvatarPicked(int n, Uri uri) {
+        try {
+            java.io.File dst = new java.io.File(getFilesDir(), "avatar_" + n + ".img");
+            copyStream(getContentResolver().openInputStream(uri), dst, 12 * 1024 * 1024L);
+            Keeper.prefs(this).edit()
+                    .putString(Keeper.P_AVATAR_PREFIX + n, "custom")
+                    .putString(Keeper.P_AVATAR_FILE_PREFIX + n, dst.getAbsolutePath())
+                    .apply();
+            Keeper.log(this, Keeper.profileName(this, n) + ": своя картинка");
+            refreshProfileAvatars();
+            toast("Аватар обновлён");
+        } catch (Throwable t) {
+            toast("Не получилось: " + t.getMessage());
+        }
+    }
+
+    /** П.2 макета: сворачиваемый блок «Оформление» (тема, стиль, цвета, иконки). */
+    private void buildLookBlock() {
+        lookBlock = new LinearLayout(this);
+        lookBlock.setOrientation(LinearLayout.VERTICAL);
+
+        TextView themeButton = new TextView(this);
+        themeButton.setText("Оформление");
+        themeButton.setTextSize(15);
+        themeButton.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        themeButton.setGravity(Gravity.CENTER);
+        themeButton.setMinHeight(dp(52));
+        themeButton.setPadding(dp(12), dp(12), dp(12), dp(12));
+        android.graphics.drawable.GradientDrawable themeDraw =
+                new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                        new int[]{cPage, cAccent});
+        themeDraw.setCornerRadius(dp(14));
+        themeDraw.setStroke(dp(1), cStroke);
+        themeButton.setBackground(themeDraw);
+        int mix = 0xFF000000
+                | ((((cPage >> 16) & 0xFF) + ((cAccent >> 16) & 0xFF)) / 2) << 16
+                | ((((cPage >> 8) & 0xFF) + ((cAccent >> 8) & 0xFF)) / 2) << 8
+                | (((cPage & 0xFF) + (cAccent & 0xFF)) / 2);
+        themeButton.setTextColor(onAccent(mix));
+        themeButton.setClickable(true);
+        themeButton.setFocusable(true);
+        themeButton.setContentDescription("Оформление: фон, стиль, цвет");
+        themeButton.setOnClickListener(v -> chooseAppearance());
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = sGap;
+        lookBlock.addView(themeButton, tlp);
+
+        buildIconPicker(lookBlock);
+
+        pageMain.addView(collapsibleHeader("Оформление", Keeper.P_BLOCK_LOOK, lookBlock));
+        pageMain.addView(lookBlock);
+    }
+
+    /** Заголовок сворачиваемого блока: сворачивается до одной строки, состояние помнится. */
+    private LinearLayout collapsibleHeader(String title, String prefKey, final LinearLayout block) {
+        final boolean open = Keeper.prefs(this).getBoolean(prefKey, true);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, sSectionTop, 0, dp(4));
+        row.setClickable(true);
+        row.setFocusable(true);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextAppearance(this, R.style.TextAppearance_A11yKeeper_Section);
+        t.setTextColor(cMuted);
+        row.addView(t, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView chev = new TextView(this);
+        chev.setTextSize(13);
+        chev.setTextColor(cMuted);
+        chev.setText(open ? "▲" : "▼");
+        row.addView(chev);
+        block.setVisibility(open ? View.VISIBLE : View.GONE);
+        row.setOnClickListener(v -> {
+            boolean nowOpen = block.getVisibility() != View.VISIBLE;
+            block.setVisibility(nowOpen ? View.VISIBLE : View.GONE);
+            chev.setText(nowOpen ? "▲" : "▼");
+            Keeper.prefs(this).edit().putBoolean(prefKey, nowOpen).apply();
+        });
+        return row;
+    }
+
+    /** П.3 макета: сворачиваемый блок приложений, служб, спец. возможностей и звуков. */
+    private void buildSetBlock() {
+        setBlock = new LinearLayout(this);
+        setBlock.setOrientation(LinearLayout.VERTICAL);
+        pageMain.addView(collapsibleHeader("Приложения и службы", Keeper.P_BLOCK_SET, setBlock));
+        pageMain.addView(setBlock);
+
+        LinearLayout pickRow = new LinearLayout(this);
+        pickRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pickLp.topMargin = sGap;
+        pickRow.setLayoutParams(pickLp);
+        appsButton = new TextView(this);
+        appsButton.setText("Приложения…");
+        stylePickButton(appsButton);
+        appsButton.setOnClickListener(v -> chooseApps());
+        LinearLayout.LayoutParams halfLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        halfLp.rightMargin = sGap;
+        pickRow.addView(appsButton, halfLp);
+
+        TextView servicesBtn = new TextView(this);
+        servicesButton = servicesBtn;
+        servicesBtn.setText("Службы…");
+        stylePickButton(servicesBtn);
+        servicesBtn.setOnClickListener(v -> chooseServices());
+        pickRow.addView(servicesBtn, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        setBlock.addView(pickRow, pickLp);
+
+        addButtonTo(setBlock, "Специальные возможности…", STYLE_NORMAL,
+                v -> chooseAccessibilityList());
+
+        final TextView appsHint = new TextView(this);
+        appsHint.setText("Нажми «Приложения…» или «Службы…», чтобы выбрать. Ниже — то, что уже "
+                + "добавили: слева приложения, справа службы. Нажми на строку — откроются настройки "
+                + "или полное имя. В списке приложений долгое нажатие — в избранное (звезда).");
+        appsHint.setTextSize(12);
+        appsHint.setTextColor(cMuted);
+        appsHint.setPadding(0, dp(2), 0, dp(4));
+        final boolean hintOpen = Keeper.prefs(this).getBoolean("apps_hint_open", false);
+        appsHint.setVisibility(hintOpen ? View.VISIBLE : View.GONE);
+        appsHint.setClickable(true);
+        appsHint.setOnClickListener(v -> Keeper.prefs(this).edit()
+                .putBoolean("apps_hint_open", appsHint.getVisibility() != View.VISIBLE).apply());
+        setBlock.addView(appsHint);
+
+        LinearLayout twoCol = new LinearLayout(this);
+        twoCol.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams tclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tclp.topMargin = dp(2);
+        setBlock.addView(twoCol, tclp);
+
+        appsCard = new LinearLayout(this);
+        appsCard.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        acLp.rightMargin = sGap;
+        twoCol.addView(appsCard, acLp);
+
+        servicesCard = new LinearLayout(this);
+        servicesCard.setOrientation(LinearLayout.VERTICAL);
+        twoCol.addView(servicesCard, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        addButtonTo(setBlock, "Запомнить набор и начать работу", STYLE_PRIMARY, v -> {
+            String now = Keeper.read(this);
+            if (now == null || now.trim().isEmpty()) {
+                toast("Сейчас не включено ни одной службы — сначала включи нужные");
+                return;
+            }
+            Keeper.prefs(this).edit()
+                    .putString(Keeper.P_BASE, Keeper.join(Keeper.split(now)))
+                    .putLong(Keeper.P_PAUSE_UNTIL, 0L)
+                    .apply();
+            saveActiveProfile();
+            Keeper.log(this, "запомнил " + Keeper.split(now).size() + " служб");
+            startService();
+            refreshStatus();
+            toast("Набор запомнен, работаю");
+        });
+
+        addButtonTo(setBlock, "Звуки событий…", STYLE_NORMAL, v -> chooseSounds());
+    }
+
+    private void stylePickButton(TextView b) {
+        b.setTextSize(14);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(dp(48));
+        b.setPadding(dp(10), dp(10), dp(10), dp(10));
+        b.setClickable(true);
+        b.setFocusable(true);
+        styleButton(b, STYLE_NORMAL);
+    }
+
+    /**
+     * «Специальные возможности»: список с подразделами, как в системных настройках
+     * («Скачанные приложения»). У каждого сервиса опции «чтобы работал» (набор слежения)
+     * и «быстрый запуск» (системное меню по зажатию двух кнопок громкости).
+     */
+    private void chooseAccessibilityList() {
+        final PackageManager pm = getPackageManager();
+        final Map<String, String> found = new HashMap<>();
+        try {
+            Intent query = new Intent("android.accessibilityservice.AccessibilityService");
+            for (ResolveInfo ri : pm.queryIntentServices(query, 0)) {
+                if (ri == null || ri.serviceInfo == null
+                        || ri.serviceInfo.packageName == null || ri.serviceInfo.name == null) {
+                    continue;
+                }
+                String id = canonicalId(new ComponentName(ri.serviceInfo.packageName,
+                        ri.serviceInfo.name).flattenToString());
+                if (id != null && !found.containsKey(id)) {
+                    String label;
+                    try {
+                        label = String.valueOf(ri.serviceInfo.loadLabel(pm));
+                    } catch (Throwable t) {
+                        label = ri.serviceInfo.packageName;
+                    }
+                    found.put(id, label);
+                }
+            }
+        } catch (Throwable t) {
+            Keeper.log(this, "список служб: " + t.getMessage());
+        }
+        if (found.isEmpty()) {
+            try {
+                android.view.accessibility.AccessibilityManager am =
+                        (android.view.accessibility.AccessibilityManager) getSystemService(
+                                Context.ACCESSIBILITY_SERVICE);
+                for (android.accessibilityservice.AccessibilityServiceInfo info
+                        : am.getInstalledAccessibilityServiceList()) {
+                    String id = canonicalId(info.getId());
+                    if (id != null && !id.isEmpty() && !found.containsKey(id)) {
+                        found.put(id, String.valueOf(
+                                info.getResolveInfo().loadLabel(pm)));
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (found.isEmpty()) {
+            toast("Служб доступности на телефоне не найдено");
+            return;
+        }
+        final List<String> ids = new ArrayList<>(found.keySet());
+        final Map<String, String> appNames = new HashMap<>();
+        for (String id : ids) {
+            String pkg = id;
+            int slash = pkg.indexOf('/');
+            if (slash > 0) {
+                pkg = pkg.substring(0, slash);
+            }
+            String app;
+            try {
+                app = String.valueOf(pm.getApplicationInfo(pkg, 0).loadLabel(pm));
+            } catch (Throwable t) {
+                app = pkg;
+            }
+            appNames.put(id, app);
+        }
+        ids.sort((a, b) -> {
+            int c = appNames.get(a).compareToIgnoreCase(appNames.get(b));
+            return c != 0 ? c : found.get(a).compareToIgnoreCase(found.get(b));
+        });
+
+        ScrollView scrollBox = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(12);
+        list.setPadding(pad, dp(4), pad, dp(8));
+        scrollBox.addView(list);
+
+        TextView head = new TextView(this);
+        head.setText("Скачанные приложения");
+        head.setTextSize(12);
+        head.setTextColor(cMuted);
+        head.setPadding(dp(4), dp(4), dp(4), dp(6));
+        list.addView(head);
+
+        String currentGroup = null;
+        final Set<String> base = Keeper.split(
+                Keeper.prefs(this).getString(Keeper.P_BASE, null));
+        final Set<String> shortcut = shortcutTargets();
+        for (final String id : ids) {
+            final String app = appNames.get(id);
+            if (!app.equals(currentGroup)) {
+                currentGroup = app;
+                TextView group = new TextView(this);
+                group.setText(app);
+                group.setTextSize(13);
+                group.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                group.setTextColor(cMuted);
+                group.setPadding(dp(4), dp(10), dp(4), dp(2));
+                list.addView(group);
+            }
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(4), dp(6), dp(4), dp(6));
+            row.setMinimumHeight(dp(44));
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setBackground(ripple(cCard, dp(10), cStroke,
+                    night ? 0x22FFFFFF : 0x11000000));
+            android.widget.ImageView icon = new android.widget.ImageView(this);
+            try {
+                String pkg = id;
+                int slash = pkg.indexOf('/');
+                if (slash > 0) {
+                    pkg = pkg.substring(0, slash);
+                }
+                icon.setImageDrawable(pm.getApplicationIcon(pkg));
+            } catch (Throwable t) {
+                icon.setImageResource(android.R.drawable.sym_def_app_icon);
+            }
+            icon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(28), dp(28));
+            ilp.rightMargin = dp(10);
+            row.addView(icon, ilp);
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView name = new TextView(this);
+            name.setText(found.get(id));
+            name.setTextSize(14);
+            name.setTextColor(cText);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            TextView sub = new TextView(this);
+            boolean inBase = base.contains(id);
+            boolean inShortcut = shortcut.contains(id);
+            sub.setText((inBase ? "чтобы работал · " : "") + (inShortcut ? "быстрый запуск" : ""));
+            sub.setTextSize(11);
+            sub.setTextColor(inBase || inShortcut ? cGood : cMuted);
+            sub.setPadding(0, dp(1), 0, 0);
+            col.addView(name);
+            col.addView(sub);
+            row.addView(col);
+            row.setOnClickListener(v -> accessibilityActions(id, found.get(id)));
+            list.addView(row);
+        }
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Специальные возможности")
+                .setView(scrollBox)
+                .setPositiveButton("Готово", null)
+                .show();
+    }
+
+    /** Опции одной службы доступности. */
+    private void accessibilityActions(final String id, String label) {
+        boolean inBase = Keeper.split(
+                Keeper.prefs(this).getString(Keeper.P_BASE, null)).contains(id);
+        boolean inShortcut = shortcutTargets().contains(id);
+        String baseLabel = inBase ? "«Чтобы работал»: включено — убрать"
+                : "«Чтобы работал»: добавить в набор слежения";
+        String shortcutLabel = inShortcut ? "«Быстрый запуск»: включён — убрать"
+                : "«Быстрый запуск»: в меню по зажатию громкости";
+        final String[] items = {baseLabel, shortcutLabel, "Открыть системные настройки…"};
+
+        // Опции, меняющие системное состояние, подтверждаем как изменение настроек.
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(label)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        toggleWatchBase(id);
+                    } else if (which == 1) {
+                        toggleShortcut(id);
+                    } else {
+                        try {
+                            startActivity(new Intent(
+                                    Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                        } catch (Throwable t) {
+                            toast("Не получилось открыть настройки");
+                        }
+                    }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    /** «Чтобы работал»: служба попадает в набор слежения (и включается, если выключена). */
+    private void toggleWatchBase(String id) {
+        LinkedHashSet<String> base = new LinkedHashSet<>(Keeper.split(
+                Keeper.prefs(this).getString(Keeper.P_BASE, null)));
+        boolean was = base.contains(id);
+        if (was) {
+            base.remove(id);
+        } else {
+            base.add(id);
+        }
+        Keeper.prefs(this).edit().putString(Keeper.P_BASE, Keeper.join(base)).apply();
+        saveActiveProfile();
+        Keeper.log(this, (was ? "убрал из набора: " : "добавил в набор: ")
+                + Keeper.shortName(id));
+        if (!was && Keeper.hasPermission(this)) {
+            LinkedHashSet<String> merged = new LinkedHashSet<>(Keeper.split(Keeper.read(this)));
+            if (merged.add(id)) {
+                String error = Keeper.write(this, Keeper.join(merged));
+                if (error != null) {
+                    toast("Не получилось включить: " + error);
+                }
+            }
+        }
+        if (Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false)) {
+            startService();
+        }
+        toast(was ? "Убрано из набора" : "Добавлено в набор слежения");
+        refreshStatus();
+    }
+
+    private Set<String> shortcutTargets() {
+        try {
+            return Keeper.split(Settings.Secure.getString(getContentResolver(),
+                    "accessibility_shortcut_target_services"));
+        } catch (Throwable t) {
+            return new HashSet<>();
+        }
+    }
+
+    /** «Быстрый запуск»: служба в системном меню доступности (зажатие двух кнопок громкости). */
+    private void toggleShortcut(String id) {
+        LinkedHashSet<String> targets = new LinkedHashSet<>(shortcutTargets());
+        boolean was = targets.contains(id);
+        if (was) {
+            targets.remove(id);
+        } else {
+            targets.add(id);
+        }
+        if (!Keeper.hasPermission(this)) {
+            toast("Нет разрешения WRITE_SECURE_SETTINGS");
+            return;
+        }
+        try {
+            boolean ok = Settings.Secure.putString(getContentResolver(),
+                    "accessibility_shortcut_target_services", Keeper.join(targets));
+            if (ok) {
+                Keeper.log(this, (was ? "быстрый запуск убран: " : "быстрый запуск: ")
+                        + Keeper.shortName(id));
+                toast(was ? "Убрано из быстрого запуска" : "Добавлено в быстрый запуск");
+            } else {
+                toast("Система не приняла запись");
+            }
+        } catch (Throwable t) {
+            toast("Не получилось: " + t.getMessage());
+        }
+        refreshStatus();
+    }
+
+    /** ЗВУКИ: выбор сигнала для каждого сценария — 8-битные или свои файлы. */
+    private void chooseSounds() {
+        final String[][] scenarios = {
+                {Keeper.P_SOUND_ALERT, "Служба вылетела / остановилась"},
+                {Keeper.P_SOUND_OK, "Служба возвращена"},
+                {Keeper.P_SOUND_APP, "Приложение ограничено в фоне"},
+        };
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        box.setPadding(pad, dp(8), pad, dp(4));
+        TextView hint = new TextView(this);
+        hint.setText("Свои файлы: WAV, MP3, OGG, FLAC, M4A — короткие, до 10 секунд и 1 МБ.");
+        hint.setTextSize(12);
+        hint.setTextColor(cMuted);
+        hint.setPadding(0, 0, 0, dp(8));
+        box.addView(hint);
+        for (final String[] sc : scenarios) {
+            String path = Keeper.customSound(this, sc[0]);
+            TextView row = new TextView(this);
+            row.setText(sc[1] + "\n" + (path == null
+                    ? "встроенный 8-битный" : new java.io.File(path).getName()));
+            row.setTextSize(14);
+            row.setTextColor(cText);
+            row.setMinHeight(dp(48));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setBackground(ripple(cCard, dp(10), cStroke,
+                    night ? 0x22FFFFFF : 0x11000000));
+            row.setOnClickListener(v -> soundOptions(sc[0], sc[1]));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(6);
+            box.addView(row, lp);
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Звуки событий")
+                .setView(box)
+                .setPositiveButton("Готово", null)
+                .show();
+    }
+
+    private void soundOptions(final String key, String title) {
+        final String[] items = {"Встроенный 8-битный", "Свой файл…", "Сбросить"};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(items, (d, which) -> {
+                    if (which == 0 || which == 2) {
+                        Keeper.prefs(this).edit().remove(key).apply();
+                        Keeper.log(this, "звук: встроенный (" + title + ")");
+                        toast("Встроенный звук");
+                    } else {
+                        try {
+                            startActivityForResult(Intent.createChooser(
+                                    new Intent(Intent.ACTION_GET_CONTENT)
+                                            .setType("audio/*")
+                                            .addCategory(Intent.CATEGORY_OPENABLE),
+                                    "Свой звук"), 500 + soundKeyIndex(key));
+                        } catch (Throwable t) {
+                            toast("Не получилось открыть выбор файла");
+                        }
+                    }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private int soundKeyIndex(String key) {
+        if (Keeper.P_SOUND_OK.equals(key)) {
+            return 1;
+        }
+        if (Keeper.P_SOUND_APP.equals(key)) {
+            return 2;
+        }
+        return 0;
+    }
+
+    private static String soundKeyByIndex(int idx) {
+        if (idx == 1) {
+            return Keeper.P_SOUND_OK;
+        }
+        if (idx == 2) {
+            return Keeper.P_SOUND_APP;
+        }
+        return Keeper.P_SOUND_ALERT;
+    }
+
+    /** Свой звук: проверяем размер (≤1 МБ) и длительность (≤10 с), копируем в приватную папку. */
+    private void handleSoundPicked(int idx, Uri uri) {
+        String key = soundKeyByIndex(idx);
+        try {
+            java.io.File dir = new java.io.File(getFilesDir(), "sounds");
+            if (!dir.exists() && !dir.mkdirs()) {
+                throw new IllegalStateException("не создать папку");
+            }
+            java.io.File dst = new java.io.File(dir, "custom_" + idx);
+            long size = copyStream(getContentResolver().openInputStream(uri), dst,
+                    1024 * 1024L + 1);
+            if (size > 1024 * 1024L) {
+                //noinspection ResultOfMethodCallIgnored
+                dst.delete();
+                toast("Файл слишком большой (больше 1 МБ)");
+                return;
+            }
+            android.media.MediaPlayer mp = new android.media.MediaPlayer();
+            try {
+                java.io.FileInputStream in = new java.io.FileInputStream(dst);
+                mp.setDataSource(in.getFD());
+                mp.prepare();
+                long ms = mp.getDuration();
+                in.close();
+                if (ms > 10000L) {
+                    //noinspection ResultOfMethodCallIgnored
+                    dst.delete();
+                    toast("Файл слишком длинный: " + (ms / 1000) + " с (до 10 с)");
+                    return;
+                }
+            } finally {
+                try {
+                    mp.release();
+                } catch (Throwable ignored) {
+                }
+            }
+            String ext = "";
+            String name = String.valueOf(uri.getLastPathSegment());
+            int dot = name.lastIndexOf('.');
+            if (dot >= 0 && dot < name.length() - 1) {
+                ext = name.substring(dot).toLowerCase(java.util.Locale.ROOT);
+            }
+            java.io.File named = new java.io.File(dir, "custom_" + idx + ext);
+            if (!dst.renameTo(named)) {
+                named = dst;
+            }
+            Keeper.prefs(this).edit().putString(key, named.getAbsolutePath()).apply();
+            Keeper.log(this, "звук свой: " + named.getName());
+            toast("Звук сохранён: " + named.getName());
+        } catch (Throwable t) {
+            toast("Не получилось: " + t.getMessage());
+        }
+    }
+
+    /** Копирует поток в файл, но не дольше лимита; возвращает число скопированных байт. */
+    private static long copyStream(java.io.InputStream in, java.io.File dst, long limit)
+            throws java.io.IOException {
+        if (in == null) {
+            throw new java.io.IOException("пустой поток");
+        }
+        java.io.FileOutputStream out = new java.io.FileOutputStream(dst);
+        long total = 0;
+        try {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > limit) {
+                    return total;
+                }
+                out.write(buf, 0, n);
+            }
+        } finally {
+            try {
+                in.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                out.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        return total;
+    }
+
+    /** Декодирует картинку с уменьшением, чтобы большой фотографии хватило примерно на 128 dp. */
+    private android.graphics.Bitmap decodeSampled(String path, int reqPx) {
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(path, o);
+            int sample = 1;
+            while (o.outWidth / (sample * 2) >= reqPx && o.outHeight / (sample * 2) >= reqPx) {
+                sample *= 2;
+            }
+            android.graphics.BitmapFactory.Options o2 = new android.graphics.BitmapFactory.Options();
+            o2.inSampleSize = sample;
+            return android.graphics.BitmapFactory.decodeFile(path, o2);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Порог и ночные часы адаптивной темы (значения — в Настройках). */
+    private void chooseAdaptiveSettings() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        box.setPadding(pad, dp(8), pad, dp(4));
+
+        TextView luxHead = new TextView(this);
+        luxHead.setText("Порог датчика света, люкс: темнее порога — тёмная тема");
+        luxHead.setTextSize(13);
+        luxHead.setTextColor(cMuted);
+        box.addView(luxHead);
+        final android.widget.EditText lux = new android.widget.EditText(this);
+        lux.setSingleLine(true);
+        lux.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        lux.setText(String.valueOf(Keeper.prefs(this).getFloat(Keeper.P_ADAPTIVE_LUX, 30f)));
+        box.addView(lux);
+
+        TextView nightHead = new TextView(this);
+        nightHead.setText("Ночной режим (часы, 0–23). Ночные часы — всегда тёмная тема. "
+                + "Оставь пустым, чтобы не использовать.");
+        nightHead.setTextSize(13);
+        nightHead.setTextColor(cMuted);
+        nightHead.setPadding(0, dp(12), 0, dp(4));
+        box.addView(nightHead);
+        LinearLayout hours = new LinearLayout(this);
+        hours.setOrientation(LinearLayout.HORIZONTAL);
+        final android.widget.EditText from = new android.widget.EditText(this);
+        from.setSingleLine(true);
+        from.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        from.setHint("с (ч)");
+        int nf = Keeper.prefs(this).getInt(Keeper.P_NIGHT_FROM, -1);
+        if (nf >= 0) {
+            from.setText(String.valueOf(nf));
+        }
+        final android.widget.EditText to = new android.widget.EditText(this);
+        to.setSingleLine(true);
+        to.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        to.setHint("до (ч)");
+        int nt = Keeper.prefs(this).getInt(Keeper.P_NIGHT_TO, -1);
+        if (nt >= 0) {
+            to.setText(String.valueOf(nt));
+        }
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        hlp.rightMargin = sGap;
+        hours.addView(from, hlp);
+        hours.addView(to, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(hours);
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Адаптивная тема")
+                .setView(box)
+                .setPositiveButton("Сохранить", (d, which) -> {
+                    try {
+                        float v = Float.parseFloat(lux.getText().toString().trim());
+                        Keeper.prefs(this).edit().putFloat(Keeper.P_ADAPTIVE_LUX, v).apply();
+                    } catch (Throwable ignored) {
+                    }
+                    android.content.SharedPreferences.Editor e = Keeper.prefs(this).edit();
+                    try {
+                        int f = Integer.parseInt(from.getText().toString().trim());
+                        int t2 = Integer.parseInt(to.getText().toString().trim());
+                        e.putInt(Keeper.P_NIGHT_FROM, Math.min(23, Math.max(0, f)));
+                        e.putInt(Keeper.P_NIGHT_TO, Math.min(23, Math.max(0, t2)));
+                    } catch (Throwable t) {
+                        e.putInt(Keeper.P_NIGHT_FROM, -1).putInt(Keeper.P_NIGHT_TO, -1);
+                    }
+                    e.apply();
+                    toast("Адаптивная тема обновлена");
+                    if ("adaptive".equals(sTheme)) {
+                        recreate();
+                    }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    /** П.4 макета: «Сохранить. Профиль N» — записать профиль и свернуться в капсулу. */
+    private String bottomProfileName() {
+        int n = Keeper.prefs(this).getInt(Keeper.P_ACTIVE_PROFILE, 0);
+        if (n < 1 || n > 3) {
+            n = 1;
+        }
+        return Keeper.profileName(this, n);
+    }
+
+    private void saveAndCollapse() {
+        int n = Keeper.prefs(this).getInt(Keeper.P_ACTIVE_PROFILE, 0);
+        if (n < 1 || n > 3) {
+            n = 1;
+            Keeper.prefs(this).edit().putInt(Keeper.P_ACTIVE_PROFILE, n).apply();
+        }
+        saveActiveProfile();
+        Keeper.prefs(this).edit().putBoolean(Keeper.P_CAPSULE, true).apply();
+        Keeper.log(this, "профиль " + n + ": сохранён, экран свёрнут в капсулу");
+        toast("Сохранено в «" + Keeper.profileName(this, n) + "»");
+        recreate();
+    }
+
+    /** Нижняя строка главного экрана (стр. 3 макета). */
+    private void buildBottomBar() {
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams r1lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r1lp.topMargin = sGap;
+        pageMain.addView(row1, r1lp);
+
+        TextView settings = smallButton("Настройки", v -> showSettingsDialog());
+        row1.addView(settings, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView faq = smallButton("FAQ", v -> showFaq());
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        flp.leftMargin = sGap;
+        row1.addView(faq, flp);
+
+        if (DonateDialog.hasAnything(this)) {
+            donateButton = smallButton("Кофе", v -> DonateDialog.show(this));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            dlp.leftMargin = sGap;
+            row1.addView(donateButton, dlp);
+        }
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r2lp.topMargin = sGap;
+        pageMain.addView(row2, r2lp);
+
+        permStatusButton = smallButton("Разрешение", v -> {
+            refreshStatus();
+            toast(Keeper.hasPermission(this)
+                    ? "Разрешение получено (ADB/Root), запись работает"
+                    : "Разрешения нет — вкладка «Код»");
+        });
+        row2.addView(permStatusButton, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        eyeButton = smallButton("Глаз", v -> {
+            boolean on = Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false);
+            if (on) {
+                stopService(new Intent(this, KeeperService.class));
+                Keeper.prefs(this).edit().putBoolean(Keeper.P_RUNNING, false).apply();
+                toast("Слежение остановлено");
+            } else {
+                String base = Keeper.prefs(this).getString(Keeper.P_BASE, "");
+                if (base == null || base.isEmpty()) {
+                    toast("Сначала запомни набор служб");
+                } else {
+                    startService();
+                    toast("Слежение включено");
+                }
+            }
+            refreshStatus();
+        });
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        elp.leftMargin = sGap;
+        row2.addView(eyeButton, elp);
+
+        favButton = smallButton("Звезда", v -> showFavorites());
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        vlp.leftMargin = sGap;
+        row2.addView(favButton, vlp);
+    }
+
+    /** Настройки: адаптивная тема, частота, звуки, капсула, донаты, подсказки. */
+    private void showSettingsDialog() {
+        final String[] items = {
+                "Адаптивная тема: порог и ночные часы",
+                "Частота проверки…",
+                "Звуки событий…",
+                "Сторона капсулы: " + ("left".equals(Keeper.prefs(this)
+                        .getString(Keeper.P_CAPSULE_SIDE, "right")) ? "слева" : "справа"),
+                "Адрес донатов (USDT TRC-20, Boosty)…",
+                "Подсказки-облачка — посмотреть заново",
+                "Экран первого запуска",
+        };
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Настройки")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        chooseAdaptiveSettings();
+                    } else if (which == 1) {
+                        chooseRates(null);
+                    } else if (which == 2) {
+                        chooseSounds();
+                    } else if (which == 3) {
+                        boolean right = "left".equals(Keeper.prefs(this)
+                                .getString(Keeper.P_CAPSULE_SIDE, "right"));
+                        Keeper.prefs(this).edit()
+                                .putString(Keeper.P_CAPSULE_SIDE, right ? "right" : "left")
+                                .apply();
+                        toast(right ? "Капсула справа" : "Капсула слева");
+                    } else if (which == 4) {
+                        editDonate();
+                    } else if (which == 5) {
+                        showTipsReview();
+                    } else {
+                        startActivity(new Intent(this, OnboardingActivity.class));
+                    }
+                })
+                .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
+    private void editDonate() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        box.setPadding(pad, dp(8), pad, dp(4));
+        final android.widget.EditText usdt = new android.widget.EditText(this);
+        usdt.setSingleLine(true);
+        usdt.setHint("USDT TRC-20 (пусто — кнопка скрыта)");
+        usdt.setText(Keeper.prefs(this).getString(Keeper.P_DONATE_USDT, ""));
+        box.addView(usdt);
+        final android.widget.EditText boosty = new android.widget.EditText(this);
+        boosty.setSingleLine(true);
+        boosty.setHint("Ссылка Boosty (необязательно)");
+        boosty.setText(Keeper.prefs(this).getString(Keeper.P_DONATE_BOOSTY, ""));
+        box.addView(boosty);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Донаты")
+                .setView(box)
+                .setPositiveButton("Сохранить", (d, which) -> {
+                    Keeper.prefs(this).edit()
+                            .putString(Keeper.P_DONATE_USDT, usdt.getText().toString().trim())
+                            .putString(Keeper.P_DONATE_BOOSTY, boosty.getText().toString().trim())
+                            .apply();
+                    toast("Сохранено");
+                    recreate();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    /** FAQ: все подсказки-облачка заново и ссылки. */
+    private void showFaq() {
+        String[] items = new String[TIPS.length + 3];
+        for (int i = 0; i < TIPS.length; i++) {
+            items[i] = "Подсказка: " + TIPS[i][1];
+        }
+        items[TIPS.length] = "Экран первого запуска";
+        items[TIPS.length + 1] = "GitHub-инструкция";
+        items[TIPS.length + 2] = "dontkillmyapp.com";
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("FAQ")
+                .setItems(items, (d, which) -> {
+                    if (which < TIPS.length) {
+                        ComicTip.again(this, favButton != null ? favButton : runButton,
+                                TIPS[which][2]);
+                    } else if (which == TIPS.length) {
+                        startActivity(new Intent(this, OnboardingActivity.class));
+                    } else if (which == TIPS.length + 1) {
+                        openUrl("https://github.com/Papirus47/a11y-keeper");
+                    } else {
+                        openUrl("https://dontkillmyapp.com/");
+                    }
+                })
+                .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
+    private void showTipsReview() {
+        String[] items = new String[TIPS.length];
+        for (int i = 0; i < TIPS.length; i++) {
+            items[i] = TIPS[i][1];
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Подсказки-облачка")
+                .setItems(items, (d, which) -> ComicTip.again(this,
+                        favButton != null ? favButton : runButton, TIPS[which][2]))
+                .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
+    // ==================== 2.0: панель-капсула и избранное ====================
+
+    /** Свёрнутый режим: вертикальная панель-капсула у края (по умолчанию справа). */
+    private void buildCapsule(android.widget.FrameLayout frame) {
+        capsuleBar = new LinearLayout(this);
+        capsuleBar.setOrientation(LinearLayout.VERTICAL);
+        capsuleBar.setGravity(Gravity.CENTER_HORIZONTAL);
+        int pad = dp(8);
+        capsuleBar.setPadding(pad, dp(12), pad, dp(12));
+        capsuleBar.setBackground(rounded(cCard, dp(28), cStroke));
+        capsuleBar.setClickable(true);
+        capsuleBar.setFocusable(true);
+
+        int active = Keeper.prefs(this).getInt(Keeper.P_ACTIVE_PROFILE, 1);
+        if (active < 1 || active > 3) {
+            active = 1;
+        }
+        android.widget.ImageView av = new android.widget.ImageView(this);
+        av.setImageDrawable(avatarDrawable(active));
+        av.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        av.setBackground(circle(cAccent));
+        av.setPadding(dp(3), dp(3), dp(3), dp(3));
+        av.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        av.setClipToOutline(true);
+        av.setClickable(true);
+        av.setFocusable(true);
+        av.setContentDescription(Keeper.profileName(this, active)
+                + ". Нажми — развернуть настройки");
+        av.setOnClickListener(v -> {
+            Keeper.prefs(this).edit().putBoolean(Keeper.P_CAPSULE, false).apply();
+            recreate();
+        });
+        capsuleBar.addView(av, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        capsuleItem("apps", R.drawable.ic_apps, "Приложения");
+        capsuleItem("services", R.drawable.ic_services, "Службы");
+        capsuleItem("perm", R.drawable.ic_perm, "Спец. возможности");
+        capsuleItem("log", R.drawable.ic_chat, "Журнал");
+
+        // Звезда = избранные приложения.
+        LinearLayout starCell = capsuleCell("★", cAccent, "Избранные");
+        starCell.setOnClickListener(v -> showFavorites());
+        capsuleBar.addView(starCell);
+
+        // Низ капсулы: сторона и разворот.
+        TextView side = new TextView(this);
+        side.setText("↔");
+        side.setTextSize(18);
+        side.setTextColor(cMuted);
+        side.setGravity(Gravity.CENTER);
+        side.setMinHeight(dp(32));
+        side.setClickable(true);
+        side.setFocusable(true);
+        side.setContentDescription("Сменить сторону капсулы");
+        side.setOnClickListener(v -> {
+            boolean right = "left".equals(Keeper.prefs(this)
+                    .getString(Keeper.P_CAPSULE_SIDE, "right"));
+            Keeper.prefs(this).edit()
+                    .putString(Keeper.P_CAPSULE_SIDE, right ? "right" : "left").apply();
+            Keeper.log(this, "капсула: " + (right ? "справа" : "слева"));
+            toast(right ? "Капсула справа" : "Капсула слева");
+            recreate();
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(32));
+        slp.topMargin = dp(6);
+        capsuleBar.addView(side, slp);
+
+        boolean right = !"left".equals(Keeper.prefs(this)
+                .getString(Keeper.P_CAPSULE_SIDE, "right"));
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
+                dp(76), ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = (right ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL;
+        int m = dp(8);
+        lp.setMargins(m, m, m, m);
+        frame.addView(capsuleBar, lp);
+    }
+
+    private void capsuleItem(String key, int iconRes, String desc) {
+        LinearLayout cell = capsuleCell(null, 0, desc);
+        android.widget.ImageView icon = new android.widget.ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(cText);
+        icon.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        cell.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        TextView count = new TextView(this);
+        count.setTextSize(10);
+        count.setTextColor(cMuted);
+        count.setGravity(Gravity.CENTER);
+        count.setText("0");
+        cell.addView(count, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        capsuleCounts.put(key, count);
+        cell.setOnClickListener(v -> {
+            if ("log".equals(key)) {
+                showLog();
+            } else if ("perm".equals(key)) {
+                chooseAccessibilityList();
+            } else {
+                showCapsuleList(key);
+            }
+        });
+        capsuleBar.addView(cell);
+    }
+
+    private LinearLayout capsuleCell(String text, int color, String desc) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER);
+        cell.setClickable(true);
+        cell.setFocusable(true);
+        cell.setContentDescription(desc);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        cell.setLayoutParams(lp);
+        if (text != null) {
+            TextView t = new TextView(this);
+            t.setText(text);
+            t.setTextSize(20);
+            t.setTextColor(color == 0 ? cText : color);
+            t.setGravity(Gravity.CENTER);
+            cell.addView(t, new LinearLayout.LayoutParams(dp(22), dp(24)));
+        }
+        return cell;
+    }
+
+    private void refreshCapsule() {
+        if (capsuleBar == null) {
+            return;
+        }
+        int apps = Keeper.split(Keeper.prefs(this).getString(Keeper.P_APPS, "")).size();
+        int services = Keeper.split(
+                Keeper.prefs(this).getString(Keeper.P_BASE, null)).size();
+        int perm = shortcutTargets().size();
+        setCount("apps", apps);
+        setCount("services", services);
+        setCount("perm", perm);
+    }
+
+    private void setCount(String key, int n) {
+        TextView t = capsuleCounts.get(key);
+        if (t != null && !String.valueOf(n).contentEquals(t.getText())) {
+            t.setText(String.valueOf(n));
+        }
+    }
+
+    /** Тап по значку капсулы: список раздела. Иконки приложений открывают приложения. */
+    private void showCapsuleList(String key) {
+        ScrollView scrollBox = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(12);
+        list.setPadding(pad, dp(4), pad, dp(8));
+        scrollBox.addView(list);
+        boolean empty = true;
+        if ("apps".equals(key)) {
+            Set<String> pkgs = Keeper.split(Keeper.prefs(this).getString(Keeper.P_APPS, ""));
+            for (String pkg : pkgs) {
+                empty = false;
+                list.addView(capsuleAppRow(pkg, true));
+            }
+        } else if ("services".equals(key)) {
+            for (String comp : Keeper.split(Keeper.read(this))) {
+                empty = false;
+                list.addView(capsuleServiceRow(comp));
+            }
+        }
+        if (empty) {
+            TextView none = new TextView(this);
+            none.setText("(пусто)");
+            none.setTextSize(13);
+            none.setTextColor(cMuted);
+            list.addView(none);
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("apps".equals(key) ? "Приложения" : "Службы")
+                .setView(scrollBox)
+                .setPositiveButton("Закрыть", null)
+                .show();
+    }
+
+    /** Строка приложения в капсуле: тап по иконке открывает приложение. */
+    private View capsuleAppRow(final String pkg, boolean allowFavorite) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(4), dp(6), dp(4), dp(6));
+        row.setMinimumHeight(dp(48));
+        String label;
+        try {
+            label = String.valueOf(getPackageManager().getApplicationInfo(pkg, 0)
+                    .loadLabel(getPackageManager()));
+        } catch (Throwable t) {
+            label = pkg;
+        }
+        final String name = label;
+        android.widget.ImageView icon = new android.widget.ImageView(this);
+        try {
+            icon.setImageDrawable(getPackageManager().getApplicationIcon(pkg));
+        } catch (Throwable t) {
+            icon.setImageResource(android.R.drawable.sym_def_app_icon);
+        }
+        icon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        icon.setClickable(true);
+        icon.setFocusable(true);
+        icon.setContentDescription("Открыть " + name);
+        icon.setOnClickListener(v -> {
+            try {
+                startActivity(getPackageManager().getLaunchIntentForPackage(pkg));
+            } catch (Throwable t) {
+                toast("Не открылось: " + name);
+            }
+        });
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        ilp.rightMargin = dp(10);
+        row.addView(icon, ilp);
+        TextView tv = new TextView(this);
+        tv.setText(name);
+        tv.setTextSize(14);
+        tv.setTextColor(cText);
+        tv.setSingleLine(true);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(tv, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.setOnClickListener(v -> openAppActions(pkg, name));
+        if (allowFavorite) {
+            row.setOnLongClickListener(v -> {
+                if (!Keeper.tipSeen(this, TIP_FAV_STAR)) {
+                    ComicTip.maybe(this, row, TIP_FAV_STAR, TIPS[1][2]);
+                    return true;
+                }
+                toggleFavorite(pkg);
+                return true;
+            });
+        }
+        return row;
+    }
+
+    private View capsuleServiceRow(String comp) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(4), dp(6), dp(4), dp(6));
+        row.setMinimumHeight(dp(44));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(v -> showService(comp));
+        String pkg = comp == null ? "" : comp;
+        int slash = pkg.indexOf('/');
+        if (slash > 0) {
+            pkg = pkg.substring(0, slash);
+        }
+        android.widget.ImageView icon = new android.widget.ImageView(this);
+        try {
+            icon.setImageDrawable(getPackageManager().getApplicationIcon(pkg));
+        } catch (Throwable t) {
+            icon.setImageResource(android.R.drawable.sym_def_app_icon);
+        }
+        icon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        ilp.rightMargin = dp(10);
+        row.addView(icon, ilp);
+        TextView tv = new TextView(this);
+        tv.setText(serviceLabel(comp));
+        tv.setTextSize(13);
+        tv.setTextColor(cText);
+        tv.setSingleLine(true);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(tv, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    /** Избранные приложения: тап по иконке — мгновенный запуск. */
+    private void showFavorites() {
+        ScrollView scrollBox = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(12);
+        list.setPadding(pad, dp(4), pad, dp(8));
+        scrollBox.addView(list);
+        Set<String> favs = Keeper.split(Keeper.prefs(this).getString(Keeper.P_FAVS, ""));
+        if (favs.isEmpty()) {
+            TextView none = new TextView(this);
+            none.setText("Пусто. Долгое нажатие на приложение в списке «Приложения» "
+                    + "добавляет его в избранное.");
+            none.setTextSize(13);
+            none.setTextColor(cMuted);
+            list.addView(none);
+        }
+        for (String pkg : favs) {
+            list.addView(capsuleAppRow(pkg, true));
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("★ Избранные")
+                .setView(scrollBox)
+                .setPositiveButton("Закрыть", null)
+                .show();
+    }
+
+    /** Долгое нажатие на приложение — в избранное или из него. */
+    private void toggleFavorite(String pkg) {
+        LinkedHashSet<String> favs = new LinkedHashSet<>(Keeper.split(
+                Keeper.prefs(this).getString(Keeper.P_FAVS, "")));
+        boolean was = favs.contains(pkg);
+        if (was) {
+            favs.remove(pkg);
+        } else {
+            favs.add(pkg);
+        }
+        Keeper.prefs(this).edit().putString(Keeper.P_FAVS, Keeper.join(favs)).apply();
+        toast(was ? "Убрано из избранного" : "В избранном: " + favs.size());
+        refreshStatus();
     }
 
     private int dp(int v) {

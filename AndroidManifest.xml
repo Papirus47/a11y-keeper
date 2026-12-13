@@ -30,6 +30,17 @@
             android:exported="true"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
+        <!-- Экран первого запуска: разрешение (ADB/root), проверка, подсказки, донаты. -->
+        <activity
+            android:name=".OnboardingActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
+        <!-- Тапы и кнопки в уведомлениях: тихий режим, перезапуск службы, разрешить фон. -->
+        <receiver
+            android:name=".KeeperActionsReceiver"
+            android:exported="false" />
+
         <!-- Десять иконок на выбор (раздел «Оформление»): включён ровно один алиас.
              Включённый алиас переустанавливается из MainActivity (выбор сохранён
              в настройках и восстанавливается после обновления APK). -->

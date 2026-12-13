@@ -37,6 +37,60 @@ final class Keeper {
     static final String P_SOUND = "sounds_on";
     /** Last known restricted-apps signature, to detect a change only once. */
     static final String P_APPS_LIMITED_LAST = "apps_limited_last";
+    // --- 2.0 ---
+    /** Избранные приложения (звезда капсулы): package names, same encoding as P_APPS. */
+    static final String P_FAVS = "favorites";
+    /** Avatar per profile: "1".."10" for the built-in ones, "custom" + a copied file for user's own. */
+    static final String P_AVATAR_PREFIX = "avatar_";
+    static final String P_AVATAR_FILE_PREFIX = "avatar_file_";
+    /** Custom profile names («Профиль 1/2/3» can be renamed). */
+    static final String P_NAME_PREFIX = "profile_name_";
+    /** Custom sounds per event scenario: a file copied into the app's private storage. */
+    static final String P_SOUND_OK = "sound_custom_ok";
+    static final String P_SOUND_ALERT = "sound_custom_alert";
+    static final String P_SOUND_APP = "sound_custom_app";
+    /** Donate: USDT TRC-20 address (the button stays hidden while it is empty) and a Boosty link. */
+    static final String P_DONATE_USDT = "donate_usdt";
+    static final String P_DONATE_BOOSTY = "donate_boosty";
+    /** Collapsed capsule mode and its side (right by default). */
+    static final String P_CAPSULE = "capsule_mode";
+    static final String P_CAPSULE_SIDE = "capsule_side";
+    /** Persisted collapse state of the two big blocks of the main screen. */
+    static final String P_BLOCK_LOOK = "block_look_open";
+    static final String P_BLOCK_SET = "block_set_open";
+    /** Adaptive theme: follows the light sensor above/below a lux threshold; night mode by hours. */
+    static final String P_ADAPTIVE = "adaptive_theme";
+    static final String P_ADAPTIVE_LUX = "adaptive_lux";
+    static final String P_NIGHT_FROM = "night_from";
+    static final String P_NIGHT_TO = "night_to";
+    /** Comic-bubble tips: a tap on the bubble hides it forever (per-tip id). */
+    static final String P_TIP_PREFIX = "tip_seen_";
+    /** The first-run screen is dismissed by «Начать работу». */
+    static final String P_ONBOARD_DONE = "onboarding_done";
+
+    /** Whether the comic tip with this id was already dismissed forever. */
+    static boolean tipSeen(Context c, String id) {
+        return prefs(c).getBoolean(P_TIP_PREFIX + id, false);
+    }
+
+    static void markTipSeen(Context c, String id) {
+        prefs(c).edit().putBoolean(P_TIP_PREFIX + id, true).apply();
+    }
+
+    /** The profile display name: the custom one or «Профиль N». */
+    static String profileName(Context c, int n) {
+        String custom = prefs(c).getString(P_NAME_PREFIX + n, null);
+        return custom == null || custom.trim().isEmpty() ? "Профиль " + n : custom.trim();
+    }
+
+    /** The scenario's custom sound path, or null when the built-in 8-bit sound must play. */
+    static String customSound(Context c, String key) {
+        String p = prefs(c).getString(key, null);
+        if (p == null || p.isEmpty()) {
+            return null;
+        }
+        return new java.io.File(p).exists() ? p : null;
+    }
     static final String CH_VISIBLE = "keeper";
     static final String CH_QUIET = "keeper_quiet";
     static final String PERM = android.Manifest.permission.WRITE_SECURE_SETTINGS;

@@ -24,6 +24,9 @@ public class KeeperService extends Service {
     private static final String CHANNEL = Keeper.CH_VISIBLE;
     private static final String CHANNEL_QUIET = Keeper.CH_QUIET;
     private static final int NOTE_ID = 42;
+    /** Событийные уведомления с кнопками-действиями (вылет службы / ограничение приложения). */
+    public static final int NOTE_EVENT_SERVICE = 43;
+    public static final int NOTE_EVENT_APP = 44;
 
     /** Mode the current note was posted in, so a change swaps the note instead of stacking it. */
     private Boolean appliedQuiet;
@@ -37,27 +40,46 @@ public class KeeperService extends Service {
     /** One shared player: a new sound cuts the previous one instead of stacking. */
     private MediaPlayer player;
 
-    /** Plays a short raw sound; silent on any error and when sounds are switched off. */
-    private void play(int resId) {
+    /** Plays a short sound: the user's own file for the scenario, else the built-in 8-bit one. */
+    private void play(String scenarioKey, int fallbackRes) {
         if (!Keeper.prefs(this).getBoolean(Keeper.P_SOUND, true)) {
             return;
         }
+        java.io.FileInputStream in = null;
         try {
             if (player != null) {
                 player.release();
+                player = null;
             }
-            player = MediaPlayer.create(this, resId);
-            if (player == null) {
-                return;
-            }
-            player.setAudioAttributes(new AudioAttributes.Builder()
+            AudioAttributes attrs = new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build());
+                    .build();
+            String path = Keeper.customSound(this, scenarioKey);
+            if (path != null) {
+                in = new java.io.FileInputStream(path);
+                player = new MediaPlayer();
+                player.setDataSource(in.getFD());
+                player.setAudioAttributes(attrs);
+                player.prepare();
+            } else {
+                player = MediaPlayer.create(this, fallbackRes);
+                if (player == null) {
+                    return;
+                }
+                player.setAudioAttributes(attrs);
+            }
             player.setOnCompletionListener(mp -> mp.release());
             player.start();
         } catch (Throwable t) {
             Keeper.log(this, "звук: " + t.getMessage());
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 
@@ -174,13 +196,17 @@ public class KeeperService extends Service {
     }
 
     private Notification buildNote(String text, String channelId, boolean quiet) {
-        PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        // Тап по уведомлению переключает тихий режим (фикс из 1.56/1.57, сделано в 2.0).
+        // Долгое нажатие — системное меню Android: там есть шестерёнка настроек канала.
+        PendingIntent open = PendingIntent.getBroadcast(this, 0,
+                new Intent(this, KeeperActionsReceiver.class)
+                        .setAction(KeeperActionsReceiver.ACTION_QUIET_TOGGLE),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = new Notification.Builder(this, channelId)
                 // Transparent icon: no padlock and no empty gap icon in the status bar.
                 .setSmallIcon(R.drawable.ic_blank)
                 .setContentTitle("A11y Keeper")
-                .setContentText(text)
+                .setContentText(text + (quiet ? "" : " · тап — тихий режим"))
                 .setOngoing(true)
                 .setShowWhen(false)
                 .setOnlyAlertOnce(true)
@@ -190,6 +216,44 @@ public class KeeperService extends Service {
             b.setPriority(Notification.PRIORITY_MIN);
         }
         return b.build();
+    }
+
+    /** Одна кнопка-действие под событийным уведомлением. */
+    private Notification.Action action(String title, String receiverAction, String pkg) {
+        Intent i = new Intent(this, KeeperActionsReceiver.class).setAction(receiverAction);
+        if (pkg != null) {
+            i.putExtra(KeeperActionsReceiver.EXTRA_PKG, pkg);
+        }
+        PendingIntent pi = PendingIntent.getBroadcast(this,
+                (receiverAction + (pkg == null ? "" : pkg)).hashCode(), i,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Action(R.drawable.ic_blank, title, pi);
+    }
+
+    /** Событие с кнопками: «Служба вылетела → Перезапустить», «Приложение ограничено → Разрешить». */
+    private void postEventNote(int id, String title, String text, Notification.Action... actions) {
+        NotificationManager nm = (NotificationManager) getSystemService(
+                Context.NOTIFICATION_SERVICE);
+        Notification.Builder b = new Notification.Builder(this,
+                ensureChannel(nm, CHANNEL, "Слежение", NotificationManager.IMPORTANCE_LOW))
+                .setSmallIcon(R.drawable.ic_blank)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setDefaults(0);
+        try {
+            b.setContentIntent(PendingIntent.getActivity(this, 1,
+                    new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE));
+        } catch (Throwable ignored) {
+        }
+        for (Notification.Action a : actions) {
+            b.addAction(a);
+        }
+        try {
+            nm.notify(id, b.build());
+        } catch (Throwable ignored) {
+        }
     }
 
     private NotificationChannel newChannel(String id, CharSequence name, int importance) {
@@ -292,9 +356,21 @@ public class KeeperService extends Service {
             checkApps();
             return;
         }
+        StringBuilder names = new StringBuilder();
+        for (String m : missing) {
+            if (names.length() > 0) {
+                names.append(", ");
+            }
+            names.append(Keeper.shortName(m));
+        }
+        // Событие «служба вылетела»: кнопка «Перезапустить» прямо в уведомлении.
+        postEventNote(NOTE_EVENT_SERVICE, "Служба вылетела / остановилась",
+                "Пропали: " + names,
+                action("Перезапустить", KeeperActionsReceiver.ACTION_RESTART, null),
+                action("Настройки", KeeperActionsReceiver.ACTION_OPEN_APP, null));
         if (!Keeper.hasPermission(this)) {
             setNote("нет разрешения на запись настроек");
-            play(R.raw.sound_alert);
+            play(Keeper.P_SOUND_ALERT, R.raw.sound_alert);
             return;
         }
 
@@ -305,19 +381,17 @@ public class KeeperService extends Service {
             for (String m : missing) {
                 Keeper.markRestored(this, m);
             }
-            StringBuilder names = new StringBuilder();
-            for (String m : missing) {
-                if (names.length() > 0) {
-                    names.append(", ");
-                }
-                names.append(Keeper.shortName(m));
-            }
             Keeper.log(this, "вернул: " + names);
             setNote("вернул службы: " + missing.size());
-            play(R.raw.sound_ok);
+            play(Keeper.P_SOUND_OK, R.raw.sound_ok);
+            try {
+                ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE))
+                        .cancel(NOTE_EVENT_SERVICE);
+            } catch (Throwable ignored) {
+            }
         } else {
             Keeper.log(this, "не смог записать: " + error);
-            play(R.raw.sound_alert);
+            play(Keeper.P_SOUND_ALERT, R.raw.sound_alert);
         }
         checkApps();
     }
@@ -364,7 +438,12 @@ public class KeeperService extends Service {
                 names.append(appName(pkg));
             }
             Keeper.log(this, "приложение ограничено: " + names);
-            play(R.raw.sound_app);
+            play(Keeper.P_SOUND_APP, R.raw.sound_app);
+            // Событие «приложение ограничено»: кнопка «Разрешить» прямо в уведомлении.
+            String first = became.iterator().next();
+            postEventNote(NOTE_EVENT_APP, "Приложение ограничено в фоне", names.toString(),
+                    action("Разрешить", KeeperActionsReceiver.ACTION_BATTERY, first),
+                    action("Настройки", KeeperActionsReceiver.ACTION_OPEN_APP, null));
         } else if (!fixed.isEmpty()) {
             StringBuilder names = new StringBuilder();
             for (String pkg : fixed) {
@@ -374,7 +453,12 @@ public class KeeperService extends Service {
                 names.append(appName(pkg));
             }
             Keeper.log(this, "приложение снова без ограничений: " + names);
-            play(R.raw.sound_ok);
+            play(Keeper.P_SOUND_OK, R.raw.sound_ok);
+            try {
+                ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE))
+                        .cancel(NOTE_EVENT_APP);
+            } catch (Throwable ignored) {
+            }
         }
         Keeper.prefs(this).edit().putString(Keeper.P_APPS_LIMITED_LAST, signature).apply();
     }
