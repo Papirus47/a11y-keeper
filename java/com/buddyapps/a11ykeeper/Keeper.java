@@ -30,6 +30,9 @@ final class Keeper {
     static final String P_LAUNCHER = "launcher_icon";
     static final String P_PROFILE_PREFIX = "profile_";
     static final String P_ACTIVE_PROFILE = "active_profile";
+    /** Poll interval (ms) with the screen on / off; both user-configurable. */
+    static final String P_RATE_ON = "rate_on_ms";
+    static final String P_RATE_OFF = "rate_off_ms";
     static final String CH_VISIBLE = "keeper";
     static final String CH_QUIET = "keeper_quiet";
     static final String PERM = android.Manifest.permission.WRITE_SECURE_SETTINGS;
@@ -41,6 +44,23 @@ final class Keeper {
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("keeper", Context.MODE_PRIVATE);
+    }
+
+    /** Poll interval with the screen on; clamped to 5 s..15 min. */
+    static long rateOn(Context c) {
+        return clampRate(prefs(c).getLong(P_RATE_ON, 15000L));
+    }
+
+    /** Poll interval with the screen off; clamped to 5 s..15 min. */
+    static long rateOff(Context c) {
+        return clampRate(prefs(c).getLong(P_RATE_OFF, 60000L));
+    }
+
+    private static long clampRate(long ms) {
+        if (ms < 5000L) {
+            return 5000L;
+        }
+        return ms > 900000L ? 900000L : ms;
     }
 
     static boolean hasPermission(Context c) {

@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
     private TextView statusNote;
     private TextView statusMissing;
     private TextView statusCounts;
+    private android.widget.TextView restartButton;
     private TextView introState;
     private android.widget.ImageView iconPerm;
     private android.widget.ImageView iconRun;
@@ -295,6 +296,13 @@ public class MainActivity extends Activity {
         statusMissing.setPadding(0, dp(6), 0, 0);
         statusMissing.setVisibility(View.GONE);
         introBody.addView(statusMissing);
+
+        restartButton = smallButton("Перезапустить службу", v -> restartMissing());
+        restartButton.setVisibility(View.GONE);
+        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rbLp.topMargin = dp(8);
+        introBody.addView(restartButton, rbLp);
 
         permBlock = new LinearLayout(this);
         permBlock.setOrientation(LinearLayout.VERTICAL);
@@ -538,16 +546,17 @@ public class MainActivity extends Activity {
                     : q ? "Уведомление скрыто — службы продолжают работать"
                     : "Уведомление снова видно — службы работают");
         });
+        // Long press opens the system channel settings instead of a second gear button.
+        noteButton.setLongClickable(true);
+        noteButton.setOnLongClickListener(v -> {
+            openNoteSettings();
+            return true;
+        });
+        noteButton.setContentDescription("Уведомление. Нажми — переключить тихий режим, "
+                + "удерживай — настройки уведомлений");
         LinearLayout.LayoutParams halfNote = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        halfNote.rightMargin = sGap;
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         noteRow.addView(noteButton, halfNote);
-
-        android.widget.ImageView noteGear = noteIconTile(R.drawable.ic_gear,
-                "Настройки уведомления в системе");
-        noteGear.setOnClickListener(v -> openNoteSettings());
-        noteRow.addView(noteGear, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         addSection("Оформление");
         TextView themeButton = new TextView(this);
@@ -650,13 +659,24 @@ public class MainActivity extends Activity {
 
         addSection("Сейчас и журнал");
 
+        LinearLayout rateRow = new LinearLayout(this);
+        rateRow.setOrientation(LinearLayout.HORIZONTAL);
+        rateRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView rateHint = new TextView(this);
-        rateHint.setText("Проверка: каждые 15 с при включённом экране, 60 с — в фоне. "
-                + "«↺» — когда службу возвращали в последний раз.");
         rateHint.setTextSize(11);
         rateHint.setTextColor(cMuted);
         rateHint.setPadding(0, 0, 0, dp(6));
-        pageMain.addView(rateHint);
+        rateHint.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        updateRateHint(rateHint);
+        rateRow.addView(rateHint);
+        TextView rateButton = smallButton("Проверка…", v -> chooseRates(rateHint));
+        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rblp.leftMargin = sGap;
+        rblp.bottomMargin = dp(6);
+        rateRow.addView(rateButton, rblp);
+        pageMain.addView(rateRow);
 
         LinearLayout infoCard = card();
         nowList = new LinearLayout(this);
@@ -694,6 +714,11 @@ public class MainActivity extends Activity {
         logRow.addView(logClear, llp);
         infoCard.addView(logRow);
         pageMain.addView(infoCard);
+
+        // «Остановить слежение» moves to the very bottom: it is used rarely and must not sit
+        // next to the everyday controls.
+        pageMain.removeView(runButton);
+        pageMain.addView(runButton);
 
         // A recreation (theme, accent, profile) must not poke the service; only a fresh launch
         // after the app was killed needs it back.
@@ -977,7 +1002,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Grid of the ten icons in «Оформление»; the chosen one is outlined. */
+    /**
+     * One button showing the chosen launcher icon; tapping it opens a list of all ten,
+     * where the user picks another one.
+     */
     private void buildIconPicker() {
         TextView head = new TextView(this);
         head.setText("Иконки");
@@ -987,8 +1015,8 @@ public class MainActivity extends Activity {
         head.setClickable(true);
         head.setFocusable(true);
         head.setContentDescription("Иконки. Нажми для подсказки");
-        head.setOnClickListener(v -> toast("Выбери значок — он появится в лаунчере. "
-                + "После обновления приложения значок остаётся."));
+        head.setOnClickListener(v -> toast("Нажми на кнопку и выбери значок — он появится "
+                + "в лаунчере. После обновления приложения значок остаётся."));
         pageMain.addView(head);
 
         int saved;
@@ -1001,52 +1029,246 @@ public class MainActivity extends Activity {
             saved = 1;
         }
 
-        LinearLayout row = null;
-        for (int i = 1; i <= 10; i++) {
-            final int n = i;
-            if (row == null) {
-                row = new LinearLayout(this);
-                row.setGravity(Gravity.CENTER);
-                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rlp.topMargin = i > 1 ? sGap : 0;
-                pageMain.addView(row, rlp);
+        final int chosen = saved;
+        android.widget.ImageView button = new android.widget.ImageView(this);
+        try {
+            int fg = getResources().getIdentifier(
+                    "ic_launcher_fg_" + chosen, "drawable", getPackageName());
+            int bg = getResources().getIdentifier(
+                    "icon_bg_" + chosen, "color", getPackageName());
+            button.setImageResource(fg);
+            button.setBackground(rounded(getResources().getColor(bg, getTheme()),
+                    dp(16), cStroke));
+        } catch (Throwable t) {
+            button.setImageResource(android.R.drawable.sym_def_app_icon);
+        }
+        button.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        button.setPadding(dp(12), dp(12), dp(12), dp(12));
+        button.setMinimumHeight(dp(64));
+        button.setContentDescription("Иконка: " + LAUNCHER_ICON_NAMES[chosen - 1]
+                + ". Нажми, чтобы выбрать другую");
+        button.setClickable(true);
+        button.setFocusable(true);
+        button.setOnClickListener(v -> chooseLauncherIcon());
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pageMain.addView(button, blp);
+    }
+
+    /** The list of all ten launcher icons; the chosen one is marked. */
+    private void chooseLauncherIcon() {
+        int saved;
+        try {
+            saved = Integer.parseInt(Keeper.prefs(this).getString(Keeper.P_LAUNCHER, "1"));
+        } catch (Throwable t) {
+            saved = 1;
+        }
+        if (saved < 1 || saved > 10) {
+            saved = 1;
+        }
+        final int chosenNow = saved;
+
+        android.widget.ListView list = new android.widget.ListView(this);
+        list.setDivider(null);
+        list.setAdapter(new android.widget.BaseAdapter() {
+            @Override
+            public int getCount() {
+                return 10;
             }
-            android.widget.ImageView cell = new android.widget.ImageView(this);
-            try {
-                int fg = getResources().getIdentifier(
-                        "ic_launcher_fg_" + n, "drawable", getPackageName());
-                int bg = getResources().getIdentifier(
-                        "icon_bg_" + n, "color", getPackageName());
-                cell.setImageResource(fg);
-                int bgc = getResources().getColor(bg, getTheme());
-                cell.setBackground(rounded(bgc, dp(16), n == saved ? cText : 0));
-            } catch (Throwable t) {
-                cell.setImageResource(android.R.drawable.sym_def_app_icon);
+
+            @Override
+            public Object getItem(int position) {
+                return position;
             }
-            cell.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
-            cell.setPadding(dp(10), dp(10), dp(10), dp(10));
-            cell.setContentDescription(LAUNCHER_ICON_NAMES[n - 1]
-                    + (n == saved ? ", выбрана" : ""));
-            cell.setClickable(true);
-            cell.setFocusable(true);
-            cell.setOnClickListener(v -> {
-                Keeper.prefs(this).edit()
-                        .putString(Keeper.P_LAUNCHER, String.valueOf(n)).apply();
-                applyLauncherIcon(n);
-                Keeper.log(this, "иконка: " + LAUNCHER_ICON_NAMES[n - 1]);
-                toast("Иконка: " + LAUNCHER_ICON_NAMES[n - 1]);
-                recreate();
-            });
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(56), 1f);
-            clp.rightMargin = (n % 5 == 0) ? 0 : sGap;
-            row.addView(cell, clp);
-            if (n % 5 == 0) {
-                row = null;
+
+            @Override
+            public long getItemId(int position) {
+                return position;
             }
+
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                int n = position + 1;
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(12), dp(4), dp(12), dp(4));
+                row.setMinimumHeight(dp(56));
+                android.widget.ImageView cell = new android.widget.ImageView(MainActivity.this);
+                try {
+                    int fg = getResources().getIdentifier(
+                            "ic_launcher_fg_" + n, "drawable", getPackageName());
+                    int bg = getResources().getIdentifier(
+                            "icon_bg_" + n, "color", getPackageName());
+                    cell.setImageResource(fg);
+                    cell.setBackground(rounded(getResources().getColor(bg, getTheme()),
+                            dp(12), n == chosenNow ? cAccent : 0));
+                } catch (Throwable t) {
+                    cell.setImageResource(android.R.drawable.sym_def_app_icon);
+                }
+                cell.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(40), dp(40));
+                clp.rightMargin = dp(12);
+                row.addView(cell, clp);
+                TextView name = new TextView(MainActivity.this);
+                name.setText((n == chosenNow ? "✓ " : "") + LAUNCHER_ICON_NAMES[position]);
+                name.setTextSize(14);
+                name.setTextColor(n == chosenNow ? cAccentFg : cText);
+                row.addView(name, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                return row;
+            }
+        });
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            int n = position + 1;
+            Keeper.prefs(this).edit()
+                    .putString(Keeper.P_LAUNCHER, String.valueOf(n)).apply();
+            applyLauncherIcon(n);
+            Keeper.log(this, "иконка: " + LAUNCHER_ICON_NAMES[position]);
+            toast("Иконка: " + LAUNCHER_ICON_NAMES[position]);
+            recreate();
+        });
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Иконка приложения")
+                .setView(list)
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+
+    /** The «Перезапустить службу» button: puts the services that dropped out back in. */
+    private void restartMissing() {
+        Set<String> base = Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null));
+        if (base.isEmpty()) {
+            toast("Набор служб ещё не сохранён");
+            return;
+        }
+        if (!Keeper.hasPermission(this)) {
+            toast("Нет разрешения WRITE_SECURE_SETTINGS");
+            return;
+        }
+        LinkedHashSet<String> merged = new LinkedHashSet<>(Keeper.split(Keeper.read(this)));
+        LinkedHashSet<String> missing = new LinkedHashSet<>(base);
+        missing.removeAll(merged);
+        merged.addAll(missing);
+        if (missing.isEmpty()) {
+            toast("Все службы уже на месте");
+        } else {
+            String error = Keeper.write(this, Keeper.join(merged));
+            Keeper.log(this, error == null
+                    ? "перезапустил: " + missing.size()
+                    : "не смог перезапустить: " + error);
+            toast(error == null ? "Вернул службы: " + missing.size()
+                    : "Не получилось: " + error);
+        }
+        refreshStatus();
+    }
+
+    /** The «Проверка» line: the current poll intervals, in seconds. */
+    private void updateRateHint(TextView rateHint) {
+        long on = Keeper.rateOn(this) / 1000L;
+        long off = Keeper.rateOff(this) / 1000L;
+        rateHint.setText("Проверка: каждые " + on + " с при включённом экране, "
+                + off + " с — в фоне. «↺» — когда службу возвращали в последний раз.");
+    }
+
+    /** Presets plus a manual entry for the two poll intervals (seconds). */
+    private void chooseRates(TextView rateHint) {
+        long on = Keeper.rateOn(this) / 1000L;
+        long off = Keeper.rateOff(this) / 1000L;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+
+        TextView presetHead = new TextView(this);
+        presetHead.setText("Готовые наборы");
+        presetHead.setTextSize(12);
+        presetHead.setTextColor(cMuted);
+        presetHead.setPadding(0, dp(4), 0, dp(6));
+        box.addView(presetHead);
+
+        final long[][] presets = {{15, 60}, {5, 30}, {30, 120}, {60, 300}};
+        final String[] presetNames = {"Рекомендовано: 15 с экран / 60 с фон",
+                "Быстрая: 5 с / 30 с", "Экономная: 30 с / 120 с", "Бережная: 60 с / 300 с"};
+        for (int i = 0; i < presets.length; i++) {
+            final int which = i;
+            boolean selected = presets[i][0] == on && presets[i][1] == off;
+            TextView row = new TextView(this);
+            row.setText((selected ? "✓ " : "") + presetNames[i]);
+            row.setTextSize(13);
+            row.setTextColor(cText);
+            row.setMinHeight(dp(40));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), dp(4), dp(8), dp(4));
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setBackground(ripple(cCard, dp(10), cStroke,
+                    night ? 0x22FFFFFF : 0x11000000));
+            row.setOnClickListener(v -> applyRates(presets[which][0], presets[which][1], rateHint));
+            box.addView(row);
+        }
+
+        TextView manualHead = new TextView(this);
+        manualHead.setText("Свои цифры (секунды, от 5 до 900)");
+        manualHead.setTextSize(12);
+        manualHead.setTextColor(cMuted);
+        manualHead.setPadding(0, dp(12), 0, dp(6));
+        box.addView(manualHead);
+
+        LinearLayout inputs = new LinearLayout(this);
+        inputs.setOrientation(LinearLayout.HORIZONTAL);
+        android.widget.EditText onEdit = new android.widget.EditText(this);
+        onEdit.setSingleLine(true);
+        onEdit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        onEdit.setHint("экран (" + on + ")");
+        onEdit.setText(String.valueOf(on));
+        android.widget.EditText offEdit = new android.widget.EditText(this);
+        offEdit.setSingleLine(true);
+        offEdit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        offEdit.setHint("фон (" + off + ")");
+        offEdit.setText(String.valueOf(off));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ilp.rightMargin = sGap;
+        inputs.addView(onEdit, ilp);
+        inputs.addView(offEdit, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(inputs);
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Частота проверки")
+                .setView(box)
+                .setPositiveButton("Сохранить", (d, which) -> {
+                    long newOn = parseRate(onEdit.getText().toString(), on);
+                    long newOff = parseRate(offEdit.getText().toString(), off);
+                    applyRates(newOn, newOff, rateHint);
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private long parseRate(String text, long fallback) {
+        try {
+            return Math.min(900L, Math.max(5L, Long.parseLong(text.trim())));
+        } catch (Throwable t) {
+            return fallback;
         }
     }
 
+    /** Saves the two intervals, restarts the watch and refreshes the hint line. */
+    private void applyRates(long onSec, long offSec, TextView rateHint) {
+        Keeper.prefs(this).edit()
+                .putLong(Keeper.P_RATE_ON, onSec * 1000L)
+                .putLong(Keeper.P_RATE_OFF, offSec * 1000L)
+                .apply();
+        Keeper.log(this, "проверка: " + onSec + " с экран, " + offSec + " с фон");
+        if (Keeper.prefs(this).getBoolean(Keeper.P_RUNNING, false)) {
+            startService();
+        }
+        updateRateHint(rateHint);
+        refreshStatus();
+        toast("Проверка: " + onSec + " с экран, " + offSec + " с фон");
+    }
 
     /** Jumps to this app's channel screen, where the note can be switched off for good. */
     private void openNoteSettings() {
@@ -1122,8 +1344,18 @@ public class MainActivity extends Activity {
         }
 
         // Short main names only: the long package/class string moves to a long-press popup.
+        // The services already in the saved set go to the top of the list.
         final List<String> ids = new ArrayList<>(found.keySet());
-        ids.sort((a, b) -> found.get(a).compareToIgnoreCase(found.get(b)));
+        final Set<String> savedBase = Keeper.split(
+                Keeper.prefs(this).getString(Keeper.P_BASE, null));
+        ids.sort((a, b) -> {
+            boolean ca = savedBase.contains(a);
+            boolean cb = savedBase.contains(b);
+            if (ca != cb) {
+                return ca ? -1 : 1;
+            }
+            return found.get(a).compareToIgnoreCase(found.get(b));
+        });
         final Map<String, Integer> seen = new HashMap<>();
         for (String id : ids) {
             String name = found.get(id);
@@ -1132,7 +1364,7 @@ public class MainActivity extends Activity {
         }
         final String[] labels = new String[ids.size()];
         final boolean[] checked = new boolean[ids.size()];
-        final Set<String> base = Keeper.split(Keeper.prefs(this).getString(Keeper.P_BASE, null));
+        final Set<String> base = savedBase;
         for (int i = 0; i < ids.size(); i++) {
             String id = ids.get(i);
             String label = found.get(id);
@@ -1241,8 +1473,16 @@ public class MainActivity extends Activity {
         }
 
         final List<String> all = new ArrayList<>(found.keySet());
-        all.sort((a, b) -> found.get(a).compareToIgnoreCase(found.get(b)));
+        // The apps already chosen go to the top of the list.
         final Set<String> chosen = Keeper.split(Keeper.prefs(this).getString(Keeper.P_APPS, null));
+        all.sort((a, b) -> {
+            boolean ca = chosen.contains(a);
+            boolean cb = chosen.contains(b);
+            if (ca != cb) {
+                return ca ? -1 : 1;
+            }
+            return found.get(a).compareToIgnoreCase(found.get(b));
+        });
         final Map<String, Boolean> state = new HashMap<>();
         for (String pkg : all) {
             state.put(pkg, chosen.contains(pkg));
@@ -1578,6 +1818,38 @@ public class MainActivity extends Activity {
         root.addView(backgrounds, colLp);
         root.addView(colors, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // Profiles moved into this dialog: three buttons, each with a summary of what it holds.
+        colors.addView(blockHead("ПРОФИЛИ", dp(14)));
+        int activeProfile = Keeper.prefs(this).getInt(Keeper.P_ACTIVE_PROFILE, 0);
+        for (int i = 1; i <= 3; i++) {
+            final int n = i;
+            boolean selected = n == activeProfile;
+            TextView row = new TextView(this);
+            row.setText((selected ? "✓ " : "") + "Профиль " + n);
+            row.setTextSize(13);
+            row.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            row.setTextColor(selected ? cAccentFg : cText);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinHeight(dp(40));
+            row.setPadding(dp(10), dp(6), dp(10), dp(6));
+            row.setClickable(true);
+            row.setFocusable(true);
+            if (selected) {
+                row.setBackground(rounded(cAccent, dp(10), 0));
+            } else {
+                row.setBackground(ripple(cCard, dp(10), cStroke,
+                        night ? 0x22FFFFFF : 0x11000000));
+            }
+            row.setOnClickListener(v -> {
+                toast(profileSummary(n), true);
+                if (holder[0] != null) {
+                    holder[0].dismiss();
+                }
+                openProfile(n);
+            });
+            colors.addView(row);
+        }
 
         android.widget.ScrollView box = new android.widget.ScrollView(this);
         box.addView(root);
@@ -1976,8 +2248,20 @@ public class MainActivity extends Activity {
                 icon.setImageResource(android.R.drawable.sym_def_app_icon);
             }
             icon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(26), dp(26));
-            ilp.rightMargin = dp(8);
+            icon.setClickable(true);
+            icon.setFocusable(true);
+            icon.setContentDescription("Открыть " + app);
+            final String appName = app;
+            final String appPkg = pkg;
+            icon.setOnClickListener(v -> {
+                try {
+                    startActivity(getPackageManager().getLaunchIntentForPackage(appPkg));
+                } catch (Throwable t) {
+                    toast("Не открылось: " + appName);
+                }
+            });
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(38), dp(38));
+            ilp.rightMargin = dp(10);
             row.addView(icon, ilp);
 
             LinearLayout col = new LinearLayout(this);
@@ -2336,6 +2620,9 @@ public class MainActivity extends Activity {
                 statusMissing.setText(sb.toString());
                 statusMissing.setVisibility(View.VISIBLE);
             }
+        }
+        if (restartButton != null) {
+            restartButton.setVisibility(missing.isEmpty() ? View.GONE : View.VISIBLE);
         }
         if (noteButton != null) {
             noteButton.setImageResource(quiet ? R.drawable.ic_bell_off : R.drawable.ic_bell);
@@ -2861,6 +3148,32 @@ public class MainActivity extends Activity {
 
     private void toast(String text) {
         android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    private void toast(String text, boolean long_) {
+        android.widget.Toast.makeText(this, text,
+                long_ ? android.widget.Toast.LENGTH_LONG : android.widget.Toast.LENGTH_SHORT)
+                .show();
+    }
+
+    /** One line describing what a profile slot holds, for the tooltip. */
+    private String profileSummary(int n) {
+        String payload = Keeper.prefs(this).getString(Keeper.profileKey(n), null);
+        String[] parts = Keeper.profileUnpack(payload);
+        if (parts == null) {
+            return "Профиль " + n + ": пустой (запомнит текущие настройки)";
+        }
+        String theme = parts[0];
+        String style = parts[5];
+        if (("glass".equals(theme) || "frost".equals(theme)) && "solid".equals(style)) {
+            style = theme;
+            theme = "system";
+        }
+        Set<String> base = Keeper.split(parts[4]);
+        return "Профиль " + n + ": тема " + themeName(theme)
+                + ", стиль " + style + ", цвет " + accentName(parts[2])
+                + ", уведомления " + ("1".equals(parts[1]) ? "тихо" : "видно")
+                + ", служб " + base.size();
     }
 
     private int dp(int v) {

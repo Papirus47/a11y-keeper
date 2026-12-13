@@ -45,9 +45,10 @@ public class KeeperService extends Service {
         }
     };
 
-    /** Checks often while the screen is on; backs off when it is off, to save battery. */
+    /** Checks often while the screen is on; backs off when it is off, to save battery.
+     *  The user can change both values in the app («Проверка»); clamped by Keeper. */
     private long periodMs() {
-        return screenOn() ? 15000L : 60000L;
+        return screenOn() ? Keeper.rateOn(this) : Keeper.rateOff(this);
     }
 
     /** Whether the screen is on; false on any error, which keeps the slow, battery-friendly path. */
