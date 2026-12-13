@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Фоны десяти иконок на выбор (раздел «Оформление»). -->
+    <color name="icon_bg_1">#0D84FF</color>
+    <color name="icon_bg_2">#0E9F8A</color>
+    <color name="icon_bg_3">#4F46E5</color>
+    <color name="icon_bg_4">#D97706</color>
+    <color name="icon_bg_5">#16A34A</color>
+    <color name="icon_bg_6">#DC2626</color>
+    <color name="icon_bg_7">#334155</color>
+    <color name="icon_bg_8">#DB2777</color>
+    <color name="icon_bg_9">#E11D48</color>
+    <color name="icon_bg_10">#7C3AED</color>
+</resources>

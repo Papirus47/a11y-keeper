@@ -86,6 +86,8 @@ public class MainActivity extends Activity {
     private final TextView[] profileButtons = new TextView[4];
     private TextView log;
     private LinearLayout content;
+    private LinearLayout pageMain;
+    private LinearLayout pageCode;
     private String sTheme;
     private String sStyle;
     private String sAccent;
@@ -142,6 +144,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyLauncherIcon();
         sTheme = Keeper.prefs(this).getString(Keeper.P_THEME, "system");
         sStyle = Keeper.prefs(this).getString(Keeper.P_STYLE, "");
         // Migration: older versions stored the glass finishes as themes.
@@ -194,6 +197,15 @@ public class MainActivity extends Activity {
         title.setTextColor(cText);
         title.setPadding(0, 0, 0, dp(6));
         content.addView(title);
+        buildTabRow();
+        pageMain = new LinearLayout(this);
+        pageMain.setOrientation(LinearLayout.VERTICAL);
+        pageCode = new LinearLayout(this);
+        pageCode.setOrientation(LinearLayout.VERTICAL);
+        pageCode.setVisibility(View.GONE);
+        content.addView(pageMain);
+        content.addView(pageCode);
+        buildCodeTab();
 
         final boolean permNow = Keeper.hasPermission(this);
         introOpen = Keeper.prefs(this).getBoolean("intro_open", !permNow);
@@ -295,15 +307,6 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cplp.topMargin = sGap;
 
-        TextView about = new TextView(this);
-        about.setText("HyperOS выкидывает приложение из списка служб специальных возможностей "
-                + "(при очистке памяти, ультра-энергосбережении и т.п.). Это приложение "
-                + "периодически сверяет список с сохранённым и возвращает пропавшие службы.");
-        about.setTextSize(14);
-        about.setTextColor(cMuted);
-        about.setPadding(0, dp(10), 0, dp(10));
-        introBody.addView(about);
-
         introBody.addView(permBlock, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -352,18 +355,6 @@ public class MainActivity extends Activity {
         permBlock.addView(codeWrap, cwlp);
         permBlock.addView(checkPerm, cplp);
 
-        TextView dkmaHint = new TextView(this);
-        dkmaHint.setText("HyperOS (MIUI) душит фон сильнее обычного Android: помогает закрепление "
-                + "в недавних, автозапуск, «Без ограничений» в батарее и отключение оптимизаций MIUI. "
-                + "На dontkillmyapp.com собраны шаги для Xiaomi и видно, насколько производитель "
-                + "мешает фоновой работе.");
-        dkmaHint.setTextSize(12);
-        dkmaHint.setTextColor(cMuted);
-        dkmaHint.setPadding(0, dp(12), 0, dp(6));
-        introBody.addView(dkmaHint);
-        addButtonTo(introBody, "Открыть dontkillmyapp.com", STYLE_NORMAL,
-                v -> openUrl("https://dontkillmyapp.com/"));
-
         introBody.setVisibility(introOpen ? View.VISIBLE : View.GONE);
         introHead.setOnClickListener(v -> {
             introOpen = introBody.getVisibility() != View.VISIBLE;
@@ -374,9 +365,9 @@ public class MainActivity extends Activity {
             showCaptions(introOpen);
             refreshStatus();
         });
-        content.addView(introHead);
+        pageMain.addView(introHead);
         chev.setOnClickListener(v -> introHead.performClick());
-        content.addView(introBody);
+        pageMain.addView(introBody);
 
         addSection("Слежение");
 
@@ -467,16 +458,16 @@ public class MainActivity extends Activity {
             appsHint.setVisibility(open ? View.VISIBLE : View.GONE);
             Keeper.prefs(this).edit().putBoolean("apps_hint_open", open).apply();
         });
-        content.addView(appsTitle);
-        content.addView(appsHint);
-        content.addView(pickRow);
+        pageMain.addView(appsTitle);
+        pageMain.addView(appsHint);
+        pageMain.addView(pickRow);
 
         LinearLayout twoCol = new LinearLayout(this);
         twoCol.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams tclp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tclp.topMargin = dp(2);
-        content.addView(twoCol, tclp);
+        pageMain.addView(twoCol, tclp);
 
         appsCard = new LinearLayout(this);
         appsCard.setOrientation(LinearLayout.VERTICAL);
@@ -514,7 +505,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams nrLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nrLp.topMargin = sGap;
-        content.addView(noteRow, nrLp);
+        pageMain.addView(noteRow, nrLp);
 
         noteButton = noteIconTile(R.drawable.ic_bell, "Уведомление");
         noteButton.setOnClickListener(v -> {
@@ -569,7 +560,9 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tlp.topMargin = sGap;
-        content.addView(themeButton, tlp);
+        pageMain.addView(themeButton, tlp);
+
+        buildIconPicker();
 
         TextView profTitle = new TextView(this);
         profTitle.setText("Профили");
@@ -582,7 +575,7 @@ public class MainActivity extends Activity {
         profTitle.setFocusable(true);
         profTitle.setContentDescription("Профили. Нажми для подсказки");
         profTitle.setOnClickListener(v -> toast(sectionHelp("Профили")));
-        content.addView(profTitle);
+        pageMain.addView(profTitle);
         boolean profOpen = Keeper.prefs(this).getBoolean("prof_hint_open", false);
         final TextView profHint = new TextView(this);
         profHint.setText("Нажмите профиль — он выберется и запомнит текущие настройки. Дальше всё, что "
@@ -612,7 +605,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         prlp.topMargin = dp(2);
-        content.addView(profileRow, prlp);
+        pageMain.addView(profileRow, prlp);
         for (int i = 1; i <= 3; i++) {
             final int n = i;
             TextView b = new TextView(this);
@@ -636,8 +629,8 @@ public class MainActivity extends Activity {
             profileRow.addView(b, lp);
             profileButtons[i] = b;
         }
-        content.addView(profToggle);
-        content.addView(profHint);
+        pageMain.addView(profToggle);
+        pageMain.addView(profHint);
 
         addSection("Сейчас и журнал");
 
@@ -647,7 +640,7 @@ public class MainActivity extends Activity {
         rateHint.setTextSize(11);
         rateHint.setTextColor(cMuted);
         rateHint.setPadding(0, 0, 0, dp(6));
-        content.addView(rateHint);
+        pageMain.addView(rateHint);
 
         LinearLayout infoCard = card();
         nowList = new LinearLayout(this);
@@ -678,7 +671,7 @@ public class MainActivity extends Activity {
         llp.leftMargin = sGap;
         logRow.addView(logClear, llp);
         infoCard.addView(logRow);
-        content.addView(infoCard);
+        pageMain.addView(infoCard);
 
         // A recreation (theme, accent, profile) must not poke the service; only a fresh launch
         // after the app was killed needs it back.
@@ -747,6 +740,288 @@ public class MainActivity extends Activity {
     private void startService() {
         if (!Keeper.startWatch(this)) {
             toast("Не удалось запустить слежение — проверь разрешение");
+        }
+    }
+
+    /** Число «Главное» / «Код»; выбор хранится до конца сессии. */
+    private void buildTabRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(2), 0, dp(4));
+
+        TextView main = tabButton("Главное");
+        TextView code = tabButton("Код");
+        final TextView[] tabs = {main, code};
+
+        for (int i = 0; i < 2; i++) {
+            final int which = i;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i == 0) {
+                lp.rightMargin = sGap;
+            }
+            row.addView(tabs[i], lp);
+            tabs[i].setOnClickListener(v -> {
+                boolean toCode = which == 1;
+                pageMain.setVisibility(toCode ? View.GONE : View.VISIBLE);
+                pageCode.setVisibility(toCode ? View.VISIBLE : View.GONE);
+                styleButton(tabs[0], toCode ? STYLE_NORMAL : STYLE_SELECTED);
+                styleButton(tabs[1], toCode ? STYLE_SELECTED : STYLE_NORMAL);
+            });
+        }
+        styleButton(main, STYLE_SELECTED);
+        styleButton(code, STYLE_NORMAL);
+        content.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private TextView tabButton(String text) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextSize(14);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(dp(40));
+        b.setPadding(dp(12), dp(8), dp(12), dp(8));
+        b.setClickable(true);
+        b.setFocusable(true);
+        return b;
+    }
+
+    /** Вкладка «Код»: разрешение, версия, репозиторий и длинные технические тексты. */
+    private void buildCodeTab() {
+        TextView head = new TextView(this);
+        head.setText("Разрешение и команда ADB");
+        head.setTextAppearance(this, R.style.TextAppearance_A11yKeeper_Section);
+        head.setTextColor(cMuted);
+        head.setPadding(0, sSectionTop, 0, dp(4));
+        pageCode.addView(head);
+
+        TextView permText = new TextView(this);
+        permText.setText("Разрешение WRITE_SECURE_SETTINGS нельзя выдать обычным диалогом — "
+                + "только через ADB (в том числе через приложение ADB на самом телефоне "
+                + "по Wi-Fi отладке). Команда ниже выдаёт его:");
+        permText.setTextSize(14);
+        permText.setTextColor(cMuted);
+        permText.setPadding(0, dp(4), 0, dp(8));
+        pageCode.addView(permText);
+
+        final String cmd = "pm grant " + getPackageName() + " " + Keeper.PERM;
+        TextView cmdView = new TextView(this);
+        cmdView.setText(cmd);
+        cmdView.setTextIsSelectable(true);
+        cmdView.setTypeface(Typeface.MONOSPACE);
+        cmdView.setTextSize(12);
+        cmdView.setTextColor(cText);
+        cmdView.setBackground(rounded(cCodeBg, dp(12), cStroke));
+        cmdView.setPadding(dp(12), dp(12), dp(60), dp(12));
+        android.widget.FrameLayout codeWrap = new android.widget.FrameLayout(this);
+        codeWrap.addView(cmdView, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        android.widget.ImageView copy = new android.widget.ImageView(this);
+        copy.setImageResource(R.drawable.ic_copy);
+        copy.setColorFilter(cText);
+        copy.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        copy.setPadding(dp(9), dp(9), dp(9), dp(9));
+        copy.setContentDescription("Скопировать команду");
+        copy.setBackground(ripple(night ? 0x1FFFFFFF : 0x14000000, dp(10), 0,
+                night ? 0x33FFFFFF : 0x220D84FF));
+        copy.setClickable(true);
+        copy.setFocusable(true);
+        copy.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText("command", cmd));
+            toast("Скопировано");
+        });
+        android.widget.FrameLayout.LayoutParams copyLp =
+                new android.widget.FrameLayout.LayoutParams(dp(38), dp(38),
+                        Gravity.END | Gravity.BOTTOM);
+        copyLp.setMargins(0, 0, dp(6), dp(6));
+        codeWrap.addView(copy, copyLp);
+        pageCode.addView(codeWrap, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        addButtonTo(pageCode, "Проверить разрешение", STYLE_NORMAL, v -> {
+            refreshStatus();
+            if (!Keeper.hasPermission(this)) {
+                toast("Разрешения пока нет");
+                return;
+            }
+            String error = Keeper.write(this, Keeper.read(this));
+            toast(error == null ? "Разрешение есть, запись работает" : "Не получилось: " + error);
+            refreshStatus();
+        });
+
+        addSectionTo(pageCode, "О приложении");
+        LinearLayout info = card();
+        String[] rows = {
+                "Версия: " + versionName() + " (код " + versionCode() + ")",
+                "Пакет: " + getPackageName(),
+                "Минимальный Android: 8.0 (API 26), целевой: Android 16 (API 36)",
+                "Сборка: без Gradle (aapt2 + d8 + apksigner)"};
+        for (String r : rows) {
+            TextView line = new TextView(this);
+            line.setText(r);
+            line.setTextSize(13);
+            line.setTextColor(cText);
+            line.setSingleLine(false);
+            line.setPadding(0, dp(4), 0, dp(4));
+            info.addView(line);
+        }
+        pageCode.addView(info);
+
+        addButtonTo(pageCode, "Открыть репозиторий на GitHub", STYLE_NORMAL,
+                v -> openUrl("https://github.com/Papirus47/a11y-keeper"));
+
+        addSectionTo(pageCode, "HyperOS и фоновая работа");
+        TextView hyper = new TextView(this);
+        hyper.setText("HyperOS выкидывает приложение из списка служб специальных возможностей "
+                + "(при очистке памяти, ультра-энергосбережении и т.п.). Это приложение "
+                + "периодически сверяет список с сохранённым и возвращает пропавшие службы.\n\n"
+                + "HyperOS (MIUI) душит фон сильнее обычного Android: помогает закрепление "
+                + "в недавних, автозапуск, «Без ограничений» в батарее и отключение оптимизаций MIUI. "
+                + "На dontkillmyapp.com собраны шаги для Xiaomi и видно, насколько производитель "
+                + "мешает фоновой работе.");
+        hyper.setTextSize(14);
+        hyper.setTextColor(cMuted);
+        hyper.setPadding(0, dp(2), 0, dp(8));
+        pageCode.addView(hyper);
+        addButtonTo(pageCode, "Открыть dontkillmyapp.com", STYLE_NORMAL,
+                v -> openUrl("https://dontkillmyapp.com/"));
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "?";
+        }
+    }
+
+    private int versionCode() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** Заголовок секции внутри произвольной вкладки. */
+    private void addSectionTo(LinearLayout parent, String title) {
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextAppearance(this, R.style.TextAppearance_A11yKeeper_Section);
+        t.setTextColor(cMuted);
+        t.setPadding(0, sSectionTop, 0, dp(8));
+        parent.addView(t);
+    }
+
+    /** Names of the ten launcher icons shown in «Оформление». */
+    private static final String[] LAUNCHER_ICON_NAMES = {
+            "Щит", "Глаз", "Замок", "Ключ", "Щит-весы", "Батарея", "Шестерёнка",
+            "Колокол", "Пульс", "Сеть"};
+
+    /**
+     * Re-asserts which launcher alias is enabled. After an APK update Android resets component
+     * enabled flags to the manifest defaults (alias 1), so the saved choice is applied again on
+     * every launch — the icon stays until the app is opened once, then comes back.
+     */
+    private void applyLauncherIcon() {
+        int chosen;
+        try {
+            chosen = Integer.parseInt(Keeper.prefs(this).getString(Keeper.P_LAUNCHER, "1"));
+        } catch (Throwable t) {
+            chosen = 1;
+        }
+        if (chosen < 1 || chosen > 10) {
+            chosen = 1;
+        }
+        applyLauncherIcon(chosen);
+    }
+
+    private void applyLauncherIcon(int chosen) {
+        PackageManager pm = getPackageManager();
+        for (int i = 1; i <= 10; i++) {
+            ComponentName alias = new ComponentName(this, getPackageName() + ".Launcher" + i);
+            int state = (i == chosen)
+                    ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+            try {
+                pm.setComponentEnabledSetting(alias, state,
+                        PackageManager.DONT_KILL_APP);
+            } catch (Throwable t) {
+                Keeper.log(this, "иконка " + i + ": " + t.getMessage());
+            }
+        }
+    }
+
+    /** Grid of the ten icons in «Оформление»; the chosen one is outlined. */
+    private void buildIconPicker() {
+        TextView head = new TextView(this);
+        head.setText("Иконка приложения");
+        head.setTextAppearance(this, R.style.TextAppearance_A11yKeeper_Section);
+        head.setTextColor(cMuted);
+        head.setPadding(0, sSectionTop, 0, dp(8));
+        head.setClickable(true);
+        head.setFocusable(true);
+        head.setContentDescription("Иконка приложения. Нажми для подсказки");
+        head.setOnClickListener(v -> toast("Выбери значок — он появится в лаунчере. "
+                + "После обновления приложения значок остаётся."));
+        pageMain.addView(head);
+
+        int saved;
+        try {
+            saved = Integer.parseInt(Keeper.prefs(this).getString(Keeper.P_LAUNCHER, "1"));
+        } catch (Throwable t) {
+            saved = 1;
+        }
+        if (saved < 1 || saved > 10) {
+            saved = 1;
+        }
+
+        LinearLayout row = null;
+        for (int i = 1; i <= 10; i++) {
+            final int n = i;
+            if (row == null) {
+                row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = i > 1 ? sGap : 0;
+                pageMain.addView(row, rlp);
+            }
+            android.widget.ImageView cell = new android.widget.ImageView(this);
+            try {
+                int fg = getResources().getIdentifier(
+                        "ic_launcher_fg_" + n, "drawable", getPackageName());
+                int bg = getResources().getIdentifier(
+                        "icon_bg_" + n, "color", getPackageName());
+                cell.setImageResource(fg);
+                int bgc = getResources().getColor(bg, getTheme());
+                cell.setBackground(rounded(bgc, dp(16), n == saved ? cText : 0));
+            } catch (Throwable t) {
+                cell.setImageResource(android.R.drawable.sym_def_app_icon);
+            }
+            cell.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+            cell.setPadding(dp(10), dp(10), dp(10), dp(10));
+            cell.setContentDescription(LAUNCHER_ICON_NAMES[n - 1]
+                    + (n == saved ? ", выбрана" : ""));
+            cell.setClickable(true);
+            cell.setFocusable(true);
+            cell.setOnClickListener(v -> {
+                Keeper.prefs(this).edit()
+                        .putString(Keeper.P_LAUNCHER, String.valueOf(n)).apply();
+                applyLauncherIcon(n);
+                Keeper.log(this, "иконка: " + LAUNCHER_ICON_NAMES[n - 1]);
+                toast("Иконка: " + LAUNCHER_ICON_NAMES[n - 1]);
+                recreate();
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(56), 1f);
+            clp.rightMargin = (n % 5 == 0) ? 0 : sGap;
+            row.addView(cell, clp);
+            if (n % 5 == 0) {
+                row = null;
+            }
         }
     }
 
@@ -2284,7 +2559,7 @@ public class MainActivity extends Activity {
             t.setContentDescription(title + ". Нажми для подсказки");
             t.setOnClickListener(v -> toast(help));
         }
-        content.addView(t);
+        pageMain.addView(t);
     }
 
     /** A two-line hint for a section title, shown on tap instead of a wall of text. */
@@ -2320,7 +2595,7 @@ public class MainActivity extends Activity {
     }
 
     private TextView addButton(String text, int style, View.OnClickListener listener) {
-        return addButtonTo(content, text, style, listener);
+        return addButtonTo(pageMain, text, style, listener);
     }
 
     private TextView addButtonTo(LinearLayout parent, String text, int style,

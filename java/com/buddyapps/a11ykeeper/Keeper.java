@@ -27,6 +27,7 @@ final class Keeper {
     static final String P_STYLE = "style";
     static final String P_ACCENT = "accent";
     static final String P_ICONS = "icons";
+    static final String P_LAUNCHER = "launcher_icon";
     static final String P_PROFILE_PREFIX = "profile_";
     static final String P_ACTIVE_PROFILE = "active_profile";
     static final String CH_VISIBLE = "keeper";
