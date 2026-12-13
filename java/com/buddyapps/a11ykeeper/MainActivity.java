@@ -55,6 +55,11 @@ public class MainActivity extends Activity {
     private TextView statusMissing;
     private TextView statusCounts;
     private android.widget.TextView restartButton;
+    private android.widget.TextView soundButton;
+
+    private String soundLabel() {
+        return Keeper.prefs(this).getBoolean(Keeper.P_SOUND, true) ? "Звуки: вкл" : "Звуки: выкл";
+    }
     private TextView introState;
     private android.widget.ImageView iconPerm;
     private android.widget.ImageView iconRun;
@@ -555,8 +560,21 @@ public class MainActivity extends Activity {
         noteButton.setContentDescription("Уведомление. Нажми — переключить тихий режим, "
                 + "удерживай — настройки уведомлений");
         LinearLayout.LayoutParams halfNote = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        halfNote.rightMargin = sGap;
         noteRow.addView(noteButton, halfNote);
+
+        soundButton = smallButton(soundLabel(), v -> {
+            boolean on = !Keeper.prefs(this).getBoolean(Keeper.P_SOUND, true);
+            Keeper.prefs(this).edit().putBoolean(Keeper.P_SOUND, on).apply();
+            ((TextView) v).setText(soundLabel());
+            Keeper.log(this, on ? "звуки: включены" : "звуки: выключены");
+            toast(on ? "Короткие звуки включены" : "Короткие звуки выключены");
+        });
+        soundButton.setContentDescription("Звуки событий. Нажми, чтобы включить или выключить");
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        noteRow.addView(soundButton, sbLp);
 
         addSection("Оформление");
         TextView themeButton = new TextView(this);

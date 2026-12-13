@@ -33,6 +33,10 @@ final class Keeper {
     /** Poll interval (ms) with the screen on / off; both user-configurable. */
     static final String P_RATE_ON = "rate_on_ms";
     static final String P_RATE_OFF = "rate_off_ms";
+    /** Short 8-bit event sounds (service restored, service lost, app restricted). */
+    static final String P_SOUND = "sounds_on";
+    /** Last known restricted-apps signature, to detect a change only once. */
+    static final String P_APPS_LIMITED_LAST = "apps_limited_last";
     static final String CH_VISIBLE = "keeper";
     static final String CH_QUIET = "keeper_quiet";
     static final String PERM = android.Manifest.permission.WRITE_SECURE_SETTINGS;

@@ -7,6 +7,8 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -30,6 +32,44 @@ public class KeeperService extends Service {
 
     private boolean quiet() {
         return Keeper.prefs(this).getBoolean(Keeper.P_QUIET, false);
+    }
+
+    /** One shared player: a new sound cuts the previous one instead of stacking. */
+    private MediaPlayer player;
+
+    /** Plays a short raw sound; silent on any error and when sounds are switched off. */
+    private void play(int resId) {
+        if (!Keeper.prefs(this).getBoolean(Keeper.P_SOUND, true)) {
+            return;
+        }
+        try {
+            if (player != null) {
+                player.release();
+            }
+            player = MediaPlayer.create(this, resId);
+            if (player == null) {
+                return;
+            }
+            player.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build());
+            player.setOnCompletionListener(mp -> mp.release());
+            player.start();
+        } catch (Throwable t) {
+            Keeper.log(this, "звук: " + t.getMessage());
+        }
+    }
+
+    /** Releases the shared player when the watch stops. */
+    private void releasePlayer() {
+        try {
+            if (player != null) {
+                player.release();
+            }
+        } catch (Throwable ignored) {
+        }
+        player = null;
     }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -114,6 +154,7 @@ public class KeeperService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacks(tick);
+        releasePlayer();
         // Whatever stopped the service (the user, a refused foreground start or a system kill),
         // the app must not keep claiming that the watch is on.
         Keeper.prefs(this).edit().putBoolean(Keeper.P_RUNNING, false).apply();
@@ -248,10 +289,12 @@ public class KeeperService extends Service {
         Set<String> missing = new LinkedHashSet<>(want);
         missing.removeAll(now);
         if (missing.isEmpty()) {
+            checkApps();
             return;
         }
         if (!Keeper.hasPermission(this)) {
             setNote("нет разрешения на запись настроек");
+            play(R.raw.sound_alert);
             return;
         }
 
@@ -271,8 +314,78 @@ public class KeeperService extends Service {
             }
             Keeper.log(this, "вернул: " + names);
             setNote("вернул службы: " + missing.size());
+            play(R.raw.sound_ok);
         } else {
             Keeper.log(this, "не смог записать: " + error);
+            play(R.raw.sound_alert);
+        }
+        checkApps();
+    }
+
+    /**
+     * Watches the chosen apps' battery state: when HyperOS re-restricts one of them (a VPN,
+     * a messenger…), it silently stops working in the background. A new restriction gets its
+     * own sound; getting back to unlimited gets the pleasant one.
+     */
+    private void checkApps() {
+        Set<String> apps = Keeper.split(Keeper.prefs(this).getString(Keeper.P_APPS, ""));
+        if (apps.isEmpty()) {
+            return;
+        }
+        PowerManager power = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (power == null) {
+            return;
+        }
+        LinkedHashSet<String> limited = new LinkedHashSet<>();
+        for (String pkg : apps) {
+            try {
+                if (!power.isIgnoringBatteryOptimizations(pkg)) {
+                    limited.add(pkg);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        String signature = Keeper.join(limited);
+        String last = Keeper.prefs(this).getString(Keeper.P_APPS_LIMITED_LAST, null);
+        if (signature.equals(last)) {
+            return;
+        }
+        Set<String> before = Keeper.split(last);
+        LinkedHashSet<String> became = new LinkedHashSet<>(limited);
+        became.removeAll(before);
+        LinkedHashSet<String> fixed = new LinkedHashSet<>(before);
+        fixed.removeAll(limited);
+        if (!became.isEmpty()) {
+            StringBuilder names = new StringBuilder();
+            for (String pkg : became) {
+                if (names.length() > 0) {
+                    names.append(", ");
+                }
+                names.append(appName(pkg));
+            }
+            Keeper.log(this, "приложение ограничено: " + names);
+            play(R.raw.sound_app);
+        } else if (!fixed.isEmpty()) {
+            StringBuilder names = new StringBuilder();
+            for (String pkg : fixed) {
+                if (names.length() > 0) {
+                    names.append(", ");
+                }
+                names.append(appName(pkg));
+            }
+            Keeper.log(this, "приложение снова без ограничений: " + names);
+            play(R.raw.sound_ok);
+        }
+        Keeper.prefs(this).edit().putString(Keeper.P_APPS_LIMITED_LAST, signature).apply();
+    }
+
+    /** The app's label, falling back to the package name. */
+    private String appName(String pkg) {
+        try {
+            return String.valueOf(getPackageManager().getApplicationInfo(pkg, 0)
+                    .loadLabel(getPackageManager()));
+        } catch (Throwable t) {
+            return pkg;
         }
     }
 }
