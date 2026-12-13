@@ -17,7 +17,7 @@
     <dimen name="card_radius">16dp</dimen>
     <dimen name="card_radius_glass">20dp</dimen>
 
-    --строки списков (приложения / службы).-->
+    <!-- Строки списков (приложения / службы). -->
     <dimen name="row_radius">12dp</dimen>
     <dimen name="row_radius_glass">16dp</dimen>
     <dimen name="row_padding_horizontal">10dp</dimen>
