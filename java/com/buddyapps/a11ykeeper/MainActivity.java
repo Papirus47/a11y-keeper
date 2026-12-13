@@ -611,9 +611,10 @@ public class MainActivity extends Activity {
         pageMain.removeView(runButton);
 
         // П.4 макета: «Сохранить. Профиль N» сворачивает весь экран в панель-капсулу.
+        // addButton() already attaches the button to pageMain (see addButtonTo):
+        // adding it again here crashes with "child already has a parent".
         saveProfileButton = addButton("Сохранить. Профиль " + bottomProfileName(), STYLE_PRIMARY,
                 v -> saveAndCollapse());
-        pageMain.addView(saveProfileButton);
 
         pageMain.addView(runButton);
         buildBottomBar();
