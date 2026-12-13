@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Тёмная версия базовой темы (работает, когда оформление «Как в системе» и
+         система в тёмной теме; остальное перекрашивается в applyPalette()). -->
+    <style name="Theme.A11yKeeper" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/surface_dark</item>
+        <item name="android:colorPrimary">@color/primary_dark</item>
+        <item name="android:colorAccent">@color/primary_dark</item>
+        <item name="android:textColorPrimary">@color/on_surface_dark</item>
+        <item name="android:textColorSecondary">@color/on_surface_variant_dark</item>
+        <item name="android:colorBackgroundFloating">@color/surface_dark</item>
+        <item name="android:statusBarColor" tools:targetApi="lollipop">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="ice_cream_sandwich">false</item>
+    </style>
+
+</resources>

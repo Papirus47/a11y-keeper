@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
+import android.content.res.Resources;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -160,17 +161,13 @@ public class MainActivity extends Activity {
         sIcons = Keeper.prefs(this).getString(Keeper.P_ICONS, "letter");
         applyPalette();
 
-        scroll = new ScrollView(this);
-        if (!isGlass()) {
-            scroll.setBackgroundColor(cPage);
-        }
-        content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        final int pad = dp(16);
-        final int padBottom = dp(24);
-        content.setPadding(pad, pad, pad, padBottom);
-        // Inset the scroll viewport itself, not the content: otherwise the top inset scrolls away
-        // and text slides under the status bar.
+        setContentView(R.layout.activity_main);
+        scroll = findViewById(R.id.scroll);
+        content = findViewById(R.id.content);
+        // Горизонтальные отступы — из разметки (сетка 16 dp), вертикальные — системные
+        // вставки (статус-бар с вырезом, навигация/жесты снизу): содержимое не уезжает под них.
+        final int pad = getResources().getDimensionPixelSize(R.dimen.screen_padding_horizontal);
+        content.setPadding(pad, 0, pad, 0);
         scroll.setOnApplyWindowInsetsListener((v, insets) -> {
             int top;
             int bottom;
@@ -186,21 +183,15 @@ public class MainActivity extends Activity {
             scroll.setPadding(0, top, 0, bottom);
             return insets;
         });
-        scroll.addView(content, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        android.widget.FrameLayout frame = findViewById(R.id.root);
         frame.setBackgroundColor(cPage);
         decorateBackground(frame);
-        frame.addView(scroll, new android.widget.FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setContentView(frame);
         applyStatusBarIcons();
 
         TextView title = new TextView(this);
         title.setText("A11y Keeper");
-        title.setTextSize(24);
+        title.setTextAppearance(this, R.style.TextAppearance_A11yKeeper_DisplayLarge);
         title.setTextColor(cText);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setPadding(0, 0, 0, dp(6));
         content.addView(title);
 
@@ -211,7 +202,7 @@ public class MainActivity extends Activity {
         introHead.setOrientation(LinearLayout.HORIZONTAL);
         introHead.setGravity(Gravity.CENTER_VERTICAL);
         introHead.setPadding(sCardPad, dp(12), dp(10), dp(12));
-        introHead.setBackground(ripple(cCard, sBtnRadius, cStroke,
+        introHead.setBackground(ripple(cCard, sCardRadius, cStroke,
                 night ? 0x22FFFFFF : 0x11000000));
         LinearLayout.LayoutParams ihlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -667,7 +658,7 @@ public class MainActivity extends Activity {
         log.setTextSize(12);
         log.setTextColor(cMuted);
         log.setTypeface(Typeface.MONOSPACE);
-        log.setPadding(0, dp(10), 0, 0);
+        log.setPadding(0, dp(10), 0, dp(12));
         log.setMaxLines(8);
         log.setEllipsize(android.text.TextUtils.TruncateAt.END);
         infoCard.addView(log);
@@ -2124,14 +2115,14 @@ public class MainActivity extends Activity {
         l.setTextSize(13);
         l.setTextColor(cMuted);
         l.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.38f));
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.36f));
         TextView v = new TextView(this);
         v.setTextSize(14);
         v.setTextColor(cText);
         v.setEllipsize(android.text.TextUtils.TruncateAt.END);
         v.setMaxLines(2);
         v.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.62f));
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.64f));
         row.addView(l);
         row.addView(v);
         parent.addView(row);
@@ -2156,6 +2147,25 @@ public class MainActivity extends Activity {
                     & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                     == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         }
+        // Базовая палитра из ресурсов (светлая / тёмная сторона). Кастомные стили
+        // (стекло, мороз, AMOLED) перекрашивают её ниже своими значениями.
+        Resources res = getResources();
+        cPage = night ? res.getColor(R.color.surface_dark, getTheme())
+                : res.getColor(R.color.surface_light, getTheme());
+        cCard = night ? res.getColor(R.color.surface_container_dark, getTheme())
+                : res.getColor(R.color.surface_container_light, getTheme());
+        cText = night ? res.getColor(R.color.on_surface_dark, getTheme())
+                : res.getColor(R.color.on_surface_light, getTheme());
+        cMuted = night ? res.getColor(R.color.on_surface_variant_dark, getTheme())
+                : res.getColor(R.color.on_surface_variant_light, getTheme());
+        cStroke = night ? res.getColor(R.color.outline_dark, getTheme())
+                : res.getColor(R.color.outline_light, getTheme());
+        cCodeBg = night ? res.getColor(R.color.surface_container_high_dark, getTheme())
+                : res.getColor(R.color.surface_container_high_light, getTheme());
+        cGood = night ? res.getColor(R.color.success_dark, getTheme())
+                : res.getColor(R.color.success_light, getTheme());
+        cBad = night ? res.getColor(R.color.error_dark, getTheme())
+                : res.getColor(R.color.error_light, getTheme());
         if ("glass".equals(style)) {
             cPage = 0xFF0B1020;
             cCard = 0x59FFFFFF;
@@ -2184,23 +2194,9 @@ public class MainActivity extends Activity {
             cGood = 0xFF6EE7B7;
             cBad = 0xFFFF8A80;
         } else if (night) {
-            cPage = 0xFF0F1115;
-            cCard = 0xFF1C1F26;
-            cText = 0xFFF3F4F6;
-            cMuted = 0xFFB0B6C0;
-            cStroke = 0xFF343844;
-            cCodeBg = 0xFF262A33;
-            cGood = 0xFF6EE7B7;
-            cBad = 0xFFFF8A80;
+            // Тёмная сторона уже взята из цветовых ресурсов выше.
         } else {
-            cPage = 0xFFF3F4F6;
-            cCard = 0xFFFFFFFF;
-            cText = 0xFF111827;
-            cMuted = 0xFF4B5563;
-            cStroke = 0xFFE5E7EB;
-            cCodeBg = 0xFFF7F8FA;
-            cGood = 0xFF047857;
-            cBad = 0xFFDC2626;
+            // Светлая сторона уже взята из цветовых ресурсов выше.
         }
         int accent = 0;
         try {
@@ -2278,10 +2274,9 @@ public class MainActivity extends Activity {
     private void addSection(String title) {
         TextView t = new TextView(this);
         t.setText(title);
-        t.setTextSize(13);
+        t.setTextAppearance(this, R.style.TextAppearance_A11yKeeper_Section);
         t.setTextColor(cMuted);
-        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        t.setPadding(0, sSectionTop, 0, dp(4));
+        t.setPadding(0, sSectionTop, 0, dp(8));
         final String help = sectionHelp(title);
         if (help != null) {
             t.setClickable(true);
@@ -2484,7 +2479,7 @@ public class MainActivity extends Activity {
         v.setColorFilter(cMuted);
         v.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
         v.setPadding(dp(14), dp(12), dp(14), dp(12));
-        v.setMinimumHeight(dp(56));
+        v.setMinimumHeight(dp(64));
         v.setContentDescription(desc);
         v.setClickable(true);
         v.setFocusable(true);

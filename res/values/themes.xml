@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Базовая тема приложения (светлая). Детализированная палитра и скругления
+         применяются в коде (MainActivity.applyPalette), здесь — базовые атрибуты окна
+         и диалогов, чтобы не было мигания фона при пересоздании экрана. -->
+    <style name="Theme.A11yKeeper" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/surface_light</item>
+        <item name="android:colorPrimary">@color/primary_light</item>
+        <item name="android:colorAccent">@color/primary_light</item>
+        <item name="android:textColorPrimary">@color/on_surface_light</item>
+        <item name="android:textColorSecondary">@color/on_surface_variant_light</item>
+        <item name="android:colorBackgroundFloating">@color/surface_light</item>
+        <item name="android:statusBarColor" tools:targetApi="lollipop">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="ice_cream_sandwich">true</item>
+    </style>
+
+</resources>

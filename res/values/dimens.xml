@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Базовая сетка: все отступы и размеры кратны 8 dp. -->
+    <dimen name="grid_4">4dp</dimen>
+    <dimen name="grid_8">8dp</dimen>
+    <dimen name="grid_12">12dp</dimen>
+    <dimen name="grid_16">16dp</dimen>
+    <dimen name="grid_20">20dp</dimen>
+    <dimen name="grid_24">24dp</dimen>
+
+    <!-- Отступы содержимого экрана по краям. -->
+    <dimen name="screen_padding_horizontal">16dp</dimen>
+
+    <!-- Карточки. -->
+    <dimen name="card_padding_horizontal">16dp</dimen>
+    <dimen name="card_padding_vertical">12dp</dimen>
+    <dimen name="card_radius">16dp</dimen>
+    <dimen name="card_radius_glass">20dp</dimen>
+
+    --строки списков (приложения / службы).-->
+    <dimen name="row_radius">12dp</dimen>
+    <dimen name="row_radius_glass">16dp</dimen>
+    <dimen name="row_padding_horizontal">10dp</dimen>
+    <dimen name="row_padding_vertical">8dp</dimen>
+
+    <!-- Кнопки. -->
+    <dimen name="button_height">48dp</dimen>
+    <dimen name="button_height_large">52dp</dimen>
+    <dimen name="button_radius">14dp</dimen>
+    <dimen name="button_padding_horizontal">16dp</dimen>
+    <dimen name="button_padding_vertical">12dp</dimen>
+
+    <!-- Иконки и плитки. -->
+    <dimen name="icon_small">24dp</dimen>
+    <dimen name="icon_medium">30dp</dimen>
+    <dimen name="copy_button">38dp</dimen>
+    <dimen name="note_tile">64dp</dimen>
+
+    <!-- Вертикальный ритм секций. -->
+    <dimen name="section_spacing_top">16dp</dimen>
+    <dimen name="section_spacing_bottom">8dp</dimen>
+    <dimen name="element_gap">8dp</dimen>
+
+    <!-- Типографика (Material 3, sp). -->
+    <dimen name="text_display">24sp</dimen>
+    <dimen name="text_title">16sp</dimen>
+    <dimen name="text_body">14sp</dimen>
+    <dimen name="text_label">14sp</dimen>
+    <dimen name="text_section">13sp</dimen>
+    <dimen name="text_caption">11sp</dimen>
+    <dimen name="text_small">12sp</dimen>
+</resources>
