@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
     private android.widget.ScrollView scroll;
     private final TextView[] profileButtons = new TextView[4];
     private TextView log;
+    private boolean logCompact = true;
     private LinearLayout content;
     private LinearLayout pageMain;
     private LinearLayout pageCode;
@@ -195,7 +196,7 @@ public class MainActivity extends Activity {
         title.setText("A11y Keeper");
         title.setTextAppearance(this, R.style.TextAppearance_A11yKeeper_DisplayLarge);
         title.setTextColor(cText);
-        title.setPadding(0, 0, 0, dp(6));
+        title.setPadding(0, 0, 0, dp(14));
         content.addView(title);
         buildTabRow();
         pageMain = new LinearLayout(this);
@@ -229,15 +230,30 @@ public class MainActivity extends Activity {
         iconRow.setOrientation(LinearLayout.HORIZONTAL);
         iconRow.setPadding(0, dp(2), 0, 0);
         iconServices = statusIcon(R.drawable.ic_services, "Службы");
+        iconServices.setClickable(true);
         iconApps = statusIcon(R.drawable.ic_apps, "Приложения");
-        iconRun = statusIcon(R.drawable.ic_eye, "Слежение");
+        iconApps.setClickable(true);
+        iconRun = statusIcon(R.drawable.ic_eye, "Отслеживание");
+        iconRun.setClickable(true);
         iconNote = statusIcon(R.drawable.ic_chat, "Уведомления");
+        iconNote.setClickable(true);
         iconPerm = statusIcon(R.drawable.ic_perm, "Разрешение");
+        iconPerm.setClickable(true);
         capServices = statusCap();
         capApps = statusCap();
         capRun = statusCap();
         capNote = statusCap();
         capPerm = statusCap();
+        iconServices.setOnClickListener(v -> chooseServices());
+        iconApps.setOnClickListener(v -> chooseApps());
+        iconRun.setOnClickListener(v -> { if (runButton != null) runButton.performClick(); });
+        iconNote.setOnClickListener(v -> { if (noteButton != null) noteButton.performClick(); });
+        iconPerm.setOnClickListener(v -> {
+            refreshStatus();
+            toast(Keeper.hasPermission(this)
+                    ? "Разрешение есть, запись работает"
+                    : "Разрешения нет — вкладка «Код»");
+        });
         iconRow.addView(statusCell(iconServices, capServices));
         iconRow.addView(statusCell(iconApps, capApps));
         iconRow.addView(statusCell(iconRun, capRun));
@@ -369,7 +385,7 @@ public class MainActivity extends Activity {
         chev.setOnClickListener(v -> introHead.performClick());
         pageMain.addView(introBody);
 
-        addSection("Слежение");
+        addSection("Отслеживание");
 
         LinearLayout pickRow = new LinearLayout(this);
         pickRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -535,7 +551,7 @@ public class MainActivity extends Activity {
 
         addSection("Оформление");
         TextView themeButton = new TextView(this);
-        themeButton.setText("Фон и цвет");
+        themeButton.setText("Оформление");
         themeButton.setTextSize(15);
         themeButton.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         themeButton.setGravity(Gravity.CENTER);
@@ -555,7 +571,7 @@ public class MainActivity extends Activity {
         themeButton.setTextColor(onAccent(mix));
         themeButton.setClickable(true);
         themeButton.setFocusable(true);
-        themeButton.setContentDescription("Выбрать фон и цвет");
+        themeButton.setContentDescription("Оформление: фон, стиль, цвет");
         themeButton.setOnClickListener(v -> chooseAppearance());
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -575,7 +591,7 @@ public class MainActivity extends Activity {
         profTitle.setFocusable(true);
         profTitle.setContentDescription("Профили. Нажми для подсказки");
         profTitle.setOnClickListener(v -> toast(sectionHelp("Профили")));
-        pageMain.addView(profTitle);
+        pageMain.addView(profTitle, 0);
         boolean profOpen = Keeper.prefs(this).getBoolean("prof_hint_open", false);
         final TextView profHint = new TextView(this);
         profHint.setText("Нажмите профиль — он выберется и запомнит текущие настройки. Дальше всё, что "
@@ -605,7 +621,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         prlp.topMargin = dp(2);
-        pageMain.addView(profileRow, prlp);
+        pageMain.addView(profileRow, 1, prlp);
         for (int i = 1; i <= 3; i++) {
             final int n = i;
             TextView b = new TextView(this);
@@ -629,8 +645,8 @@ public class MainActivity extends Activity {
             profileRow.addView(b, lp);
             profileButtons[i] = b;
         }
-        pageMain.addView(profToggle);
-        pageMain.addView(profHint);
+        pageMain.addView(profToggle, 2);
+        pageMain.addView(profHint, 3);
 
         addSection("Сейчас и журнал");
 
@@ -659,7 +675,13 @@ public class MainActivity extends Activity {
         LinearLayout logRow = new LinearLayout(this);
         logRow.setOrientation(LinearLayout.HORIZONTAL);
         logRow.setPadding(0, dp(8), 0, 0);
-        TextView logAll = smallButton("Весь журнал", v -> showLog());
+        TextView logAll = smallButton("Вид: кратко", v -> {
+            logCompact = !logCompact;
+            ((TextView) v).setText(logCompact ? "Вид: кратко" : "Вид: весь");
+            log.setMaxLines(logCompact ? 8 : 60);
+            log.setEllipsize(logCompact ? android.text.TextUtils.TruncateAt.END : null);
+            refreshStatus();
+        });
         TextView logClear = smallButton("Очистить", v -> {
             Keeper.prefs(this).edit().putString(Keeper.P_LOG, "").apply();
             toast("Журнал очищен");
@@ -958,13 +980,13 @@ public class MainActivity extends Activity {
     /** Grid of the ten icons in «Оформление»; the chosen one is outlined. */
     private void buildIconPicker() {
         TextView head = new TextView(this);
-        head.setText("Иконка приложения");
+        head.setText("Иконки");
         head.setTextAppearance(this, R.style.TextAppearance_A11yKeeper_Section);
         head.setTextColor(cMuted);
         head.setPadding(0, sSectionTop, 0, dp(8));
         head.setClickable(true);
         head.setFocusable(true);
-        head.setContentDescription("Иконка приложения. Нажми для подсказки");
+        head.setContentDescription("Иконки. Нажми для подсказки");
         head.setOnClickListener(v -> toast("Выбери значок — он появится в лаунчере. "
                 + "После обновления приложения значок остаётся."));
         pageMain.addView(head);
@@ -1560,7 +1582,7 @@ public class MainActivity extends Activity {
         android.widget.ScrollView box = new android.widget.ScrollView(this);
         box.addView(root);
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
-                .setTitle("Фон и цвет")
+                .setTitle("Оформление")
                 .setView(box)
                 .setNegativeButton("Закрыть", null)
                 .create();
@@ -1817,15 +1839,15 @@ public class MainActivity extends Activity {
         }
         int index = 0;
         for (final String pkg : pkgs) {
-            String label;
-            boolean unlimited;
+            String label0;
             try {
-                label = String.valueOf(getPackageManager().getApplicationInfo(pkg, 0)
+                label0 = String.valueOf(getPackageManager().getApplicationInfo(pkg, 0)
                         .loadLabel(getPackageManager()));
             } catch (Throwable t) {
-                label = pkg;
+                label0 = pkg;
             }
-            unlimited = battCached(power, pkg);
+            final String label = label0;
+            final boolean unlimited = battCached(power, pkg);
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1841,8 +1863,18 @@ public class MainActivity extends Activity {
                 icon.setImageResource(android.R.drawable.sym_def_app_icon);
             }
             icon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(28), dp(28));
-            ilp.rightMargin = dp(8);
+            icon.setClickable(true);
+            icon.setFocusable(true);
+            icon.setContentDescription("Открыть " + label);
+            icon.setOnClickListener(v -> {
+                try {
+                    startActivity(getPackageManager().getLaunchIntentForPackage(pkg));
+                } catch (Throwable t) {
+                    toast("Не открылось: " + label);
+                }
+            });
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(38), dp(38));
+            ilp.rightMargin = dp(10);
             row.addView(icon, ilp);
 
             LinearLayout col = new LinearLayout(this);
@@ -2280,17 +2312,13 @@ public class MainActivity extends Activity {
             permBlock.setVisibility(perm ? View.GONE : View.VISIBLE);
         }
         if (statusCounts != null) {
-            String services = plural(base.size(), "служба", "службы", "служб");
-            String appWord = plural(appsCount, "приложение", "приложения", "приложений");
-            String count = "В наборе: " + base.size() + " " + services + ", "
-                    + appsCount + " " + appWord
-                    + "  ·  Включено: " + now.size() + " "
-                    + plural(now.size(), "служба", "службы", "служб") + ", "
-                    + appsCount + " " + appWord;
+            // The icons above already carry the counts; the line stays only for the pause.
             if (leftS > 0) {
-                count += "  ·  пауза " + (leftS / 60) + " мин " + (leftS % 60) + " с";
+                statusCounts.setText("пауза " + (leftS / 60) + " мин " + (leftS % 60) + " с");
+                statusCounts.setVisibility(View.VISIBLE);
+            } else {
+                statusCounts.setVisibility(View.GONE);
             }
-            statusCounts.setText(count);
         }
         if (statusMissing != null) {
             if (missing.isEmpty()) {
